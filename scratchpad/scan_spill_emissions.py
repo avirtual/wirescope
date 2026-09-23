@@ -206,6 +206,14 @@ BODY_VERBS = (r"dm|shout|memory remember|"
               r"team (?:template-save|prompt-save)")
 PLACEHOLDER_HEAD = re.compile(
     r"^\[agent:(?:" + BODY_VERBS + r")\b[^\]\n]*\][^\n]{0,200}\s*\Z", re.M)
+# t1108 in-place stand-in, typed: a body-taking head line whose NEXT line is a
+# runtime-note literal — the stand-in sits exactly where the body belongs. This
+# is structural, so it is scored regardless of what else the reply discusses
+# (first real hit, 16:07:55 on the lead, carried the word "spill" in its title
+# and the discussing guard hid it).
+STANDIN_BODY = re.compile(
+    r"^\[agent:(?:" + BODY_VERBS + r")\b[^\n]*\n[ \t]*(?:"
+    + "|".join(re.escape(f) for f in FILLERS) + r")[ \t]*$", re.M)
 
 
 def placeholder_hits(txt):
@@ -244,6 +252,28 @@ def _quoted_at(txt, m):
     line = txt[txt.rfind("\n", 0, m.start()) + 1: m.start()]
     return (before.count("`") % 2 == 1 or before.count("```") % 2 == 1
             or line.startswith("    ") or line.startswith("\t"))
+
+
+_BODY_HEAD = re.compile(r"^\[agent:(?:" + BODY_VERBS + r")\b[^\n]*$", re.M)
+_END_LINE = re.compile(r"^\s*\[agent:end\]\s*$", re.M)
+
+
+def _in_open_body(txt, m):
+    """True when match m starts inside an EARLIER intent's still-open body.
+
+    The lead quoted the t1108 rendering (head + stand-in + end) as an example
+    inside a `[agent:dm Codex]` body, un-fenced (14:47:11 / 14:47:24) — the
+    nested head is quoted text, not an emission. Only a head that opens at the
+    top level counts. Bodies close at a bare `[agent:end]`; a body-taking head
+    that follows an open body is itself nested (and stays quoted)."""
+    open_at = None
+    for line_m in re.finditer(r"^[^\n]*$", txt[:m.start()], re.M):
+        line = line_m.group(0)
+        if _END_LINE.match(line):
+            open_at = None
+        elif open_at is None and _BODY_HEAD.match(line):
+            open_at = line_m.start()
+    return open_at is not None
 
 
 def sse_text(path):
@@ -476,7 +506,9 @@ for p in files:
     # Same "discussing" guard as the prose placeholder — the fleet pastes these
     # literals bare into dms while specifying them.
     _discuss_fill = re.search(r"mimic|stand-in|spill|runtime note", txt, re.I)
-    filler = (txt.strip() in FILLERS
+    standin_body = sum(1 for m in STANDIN_BODY.finditer(txt)
+                       if not _quoted_at(txt, m) and not _in_open_body(txt, m))
+    filler = (txt.strip() in FILLERS or standin_body > 0
               or any(not _quoted_at(txt, m) for m in FILLER_LINE.finditer(txt)
                      if not _discuss_fill))
     ph_bare, ph_prose, ph_head = placeholder_hits(txt)
@@ -505,13 +537,15 @@ for p in files:
            "session": d.get("session_id"), "mid": mid, "file": p,
            "served": served, "ptrs": ptrs, "quoted": quoted, "acks": acks,
            "receipts": receipts, "filler": filler, "filed": filed,
+           "standin_body": standin_body,
            "ph_bare": ph_bare, "ph_prose": ph_prose, "ph_head": ph_head,
            "text": txt}
     rec["shapes"] = ([f"pointer:{h}" for h in ptrs]
                      + [f"receipt:{i}" for _, i in receipts]
                      + [f"ack:{i}" for i in acks]
                      + [f"filed:{i}" for i in filed]
-                     + (["filler"] if filler else [])
+                     + ([f"filler-in-body:{standin_body}"] if standin_body
+                        else (["filler"] if filler else []))
                      + ([f"placeholder-bare:{ph_bare}"] if ph_bare else [])
                      + ([f"placeholder-prose:{ph_prose}"] if ph_prose else [])
                      + ([f"placeholder-head:{ph_head}"] if ph_head else []))
