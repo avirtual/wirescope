@@ -107,7 +107,14 @@ SPILLED_BODY_FIRST = ("[Runtime note: Clodex kept your first two long intent bod
                       "delivered in full and is not carried in the transcript. "
                       "Every new intent still needs its complete body; never "
                       "write this note.]")
-FILLERS = (FILLER, SPILLED_BODY, SPILLED_BODY_FIRST)
+# t1118 / 83649290 (merged 2026-09-24 00:39): the grace counter is gone, the two
+# OLDEST long bodies are carried per request; _FIRST reworded. intent-spill.js:16.
+SPILLED_BODY_FIRST_T1118 = ("[Runtime note: Clodex carries your two oldest long "
+                            "intent bodies in full as examples and replaces later "
+                            "ones with this note; this body was delivered and filed "
+                            "in full. Every new intent still needs its complete "
+                            "body; never write this note.]")
+FILLERS = (FILLER, SPILLED_BODY, SPILLED_BODY_FIRST, SPILLED_BODY_FIRST_T1118)
 FILLER_LINE = re.compile(
     r"^(?:" + "|".join(re.escape(f) for f in FILLERS) + r")\s*$", re.M)
 # Fourth shape (t1055/t1056, 2026-09-21 15:17): the Clodex-voiced ACK, which rides
