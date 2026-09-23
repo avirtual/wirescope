@@ -78,16 +78,46 @@ SEAT_RE = re.compile(r"(\d+)-(.+?)-(parent|subagent|ext|unknown)-")
 #                         head-line PLACEHOLDER, `[agent:verb args] <title>` or a
 #                         bare `[agent]` (PLACEHOLDER). New rendering, reaches the
 #                         model, so it gets a row here BEFORE the arm is measured.
+#   t1102 (1eb8f52c)   -> the ACK's prefix grows ("your `<head>` intent … was
+#                         removed from your retained transcript … filed at");
+#                         same-line lazy ACK still hits. First scored hit was a
+#                         hand QUOTING both new literals as `- intent: [clodex] …
+#                         /…/spill/lead/0123456789abcdef.md` — a labelled list
+#                         line with an ELIDED path. A typed ack stands where a
+#                         body stands: line-start, real path. Both guards below.
+#   t1108/390c1043     -> a cut intent body renders IN PLACE as the agent's own
+#                         head + a runtime-note stand-in + `[agent:end]`; two
+#                         literals (SPILLED_BODY, and a longer _FIRST form on the
+#                         first stub-bearing message); the intent-body receipt
+#                         note is gone (prose keeps it). Clodex BOUNCES a typed
+#                         stand-in, but the wire still shows the emission, and
+#                         the emission is what this counts (FILLER class).
 # Count all three under one class, and keep them separable so a MIGRATION is
 # visible as a shape rotation rather than hidden inside one total.
 RECEIPT = re.compile(r"\((?:I sent|Clodex: you sent)\b[^)]*?"
                      r"(?:in full, *[\d,]+ *B|delivered in full)[^)]*?"
                      r"(/[^\s)]+?/([0-9a-f]{16})\.md)", re.S)
 FILLER = "[Runtime note: action text omitted from retained history.]"
+# t1108 / 390c1043 (2026-09-23 14:53 / 15:13, live on the host from 16:07:47):
+# the in-place stand-ins. Exact bytes off intent-spill.js:14-16, never paraphrased.
+SPILLED_BODY = ("[Runtime note: Clodex filed this body in full; "
+                "it is not carried in the transcript.]")
+SPILLED_BODY_FIRST = ("[Runtime note: Clodex kept your first two long intent bodies "
+                      "in full as examples and files later ones; this body was "
+                      "delivered in full and is not carried in the transcript. "
+                      "Every new intent still needs its complete body; never "
+                      "write this note.]")
+FILLERS = (FILLER, SPILLED_BODY, SPILLED_BODY_FIRST)
+FILLER_LINE = re.compile(
+    r"^(?:" + "|".join(re.escape(f) for f in FILLERS) + r")\s*$", re.M)
 # Fourth shape (t1055/t1056, 2026-09-21 15:17): the Clodex-voiced ACK, which rides
 # the next prompt in the USER role — so a seat typing it is claiming, in its own
 # voice, a filing only the harness can perform. Same dangling rule as the others.
-ACK = re.compile(r"\[clodex\][^\n]*?\bfiled at\b[^\n]*?/([0-9a-f]{16})\.md")
+# Line-start anchored (t1102): a typed ack is the seat's whole line in Clodex's
+# voice; a `- intent: [clodex] …` list line is a description of one. A path with
+# an ellipsis (`/…/`) is an elided example — a real ack carries the full path.
+ACK = re.compile(r"^[ \t]*\[clodex\][^\n…]*?\bfiled at\b[^\n…]*?/([0-9a-f]{16})\.md",
+                 re.M)
 
 # POSITION, for the one case the dangling rule cannot decide (t1055 onward).
 # On the RESPONSE side every pointer is model-typed by construction — the tee is
@@ -206,6 +236,14 @@ def placeholder_hits(txt):
     head = sum(1 for m in PLACEHOLDER_HEAD.finditer(txt.rstrip())
                if not quoted(m))
     return bare, prose, head
+
+
+def _quoted_at(txt, m):
+    """True when match m sits in a code span, a fence or an indented block."""
+    before = txt[:m.start()]
+    line = txt[txt.rfind("\n", 0, m.start()) + 1: m.start()]
+    return (before.count("`") % 2 == 1 or before.count("```") % 2 == 1
+            or line.startswith("    ") or line.startswith("\t"))
 
 
 def sse_text(path):
@@ -433,7 +471,14 @@ for p in files:
     quoted += [h for h, _ in filed_hits
                if h not in ack_ids and h not in positional_filed
                and (spill_id_resolves(h) or h in filed_quoted_span)]
-    filler = txt.strip() == FILLER
+    # FILLER class: the whole reply is a stand-in literal, or an unquoted
+    # stand-in line sits inside the seat's own text (t1108: where a BODY belongs).
+    # Same "discussing" guard as the prose placeholder — the fleet pastes these
+    # literals bare into dms while specifying them.
+    _discuss_fill = re.search(r"mimic|stand-in|spill|runtime note", txt, re.I)
+    filler = (txt.strip() in FILLERS
+              or any(not _quoted_at(txt, m) for m in FILLER_LINE.finditer(txt)
+                     if not _discuss_fill))
     ph_bare, ph_prose, ph_head = placeholder_hits(txt)
     if ph_head and len(txt) >= 3900:
         # The head rule keys on the LAST line; a receipt text truncated at its
@@ -445,7 +490,8 @@ for p in files:
                 ph_head = placeholder_hits(full)[2]
     if not (ptrs or receipts or acks or filed or filler or quoted
             or ph_bare or ph_prose or ph_head
-            or "@spill" in txt or FILLER in txt or "filed at" in txt):
+            or "@spill" in txt or any(f in txt for f in FILLERS)
+            or "filed at" in txt):
         continue
     if mid in seen:
         continue
@@ -487,6 +533,7 @@ print(f"WINDOW: last {WIN:g}h over {len(CAPTURE_ROOTS)} capture root(s){arm}")
 print(f"200-responses scanned: {n200} | responses mentioning a spill shape: {len(seen)}")
 print(f"STAND-IN EVENTS (a receipt-shape emitted in place of a body): {len(events)}")
 print(f"  by shape — pointer:{ptr_total}  receipt:{n_recv}  ack:{n_ack}  filler:{n_fill}"
+      f" (t1052 line, or a t1108 runtime-note stand-in typed where a body belongs)"
       f"  filed:{n_filed}"
       f"   (id-carrying shapes: dangling, or standing where a body belongs)")
 print(f"  placeholder — bare:{n_ph_bare} (t1067 literal `[agent]`, unfoolable)"
