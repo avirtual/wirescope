@@ -131,9 +131,8 @@ def m19():
     p.close()
 
 
-def m20(model=None):
-    extra = [*PERM] + (["--model", model] if model else [])
-    p = Probe(f"M20-subagent-write{'-' + model if model else ''}", extra_args=extra)
+def m20():
+    p = Probe("M20-subagent-write", extra_args=PERM)
     p.send(user("Use the Agent tool (subagent_type general-purpose) to delegate this task: 'Use the Write tool to create the file "
                 "sub.txt in the current directory containing the word hi, then report DONE.' Do not write the file yourself. "
                 "When the subagent returns, reply DONE."))
@@ -189,7 +188,7 @@ def m17(model=None, name="M17-set_model-system_prompt"):
 
 
 CASES = {"M10b": m10b, "M14": m14, "M15": m15, "M16": m16, "M17": m17, "M17b": lambda: m17("claude-sonnet-4-5", "M17b-set_model-other-model-system_prompt"), "M18": m18, "M19": m19,
-         "M20": m20, "M20s": lambda: m20("sonnet")}
+         "M20": m20}
 
 if __name__ == "__main__":
     os.makedirs(t5.RUNS, exist_ok=True)
