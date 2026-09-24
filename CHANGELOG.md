@@ -5,6 +5,10 @@ Convention: add the new version's entry at the top of the release-history sectio
 One entry per tag; a line per meaningful change; measurements inline where they justify the change.
 Deep rationale lives in the module docstrings and INTEGRATION.md / SUBSCRIBERS.md / WIRESCOPE.md — this file is the "what changed when" index.
 
+## Unreleased
+- /_timeline: both renders (empty and full) title the tab `wirescope · cost over time · <session[:12]>`, so several open timeline tabs are distinguishable.
+- `scripts/run-tests.js`: runs every root `test_*.py` sequentially, one line per suite, last line `TOTALS: <p> pass, <f> fail, <n> tests`; exits 1 on any failure.
+
 ## v0.6.74 — 2026-09-23 — /_session: a muse session lists its 29 functions, not one `muse` tool
 
 - **The namespace wrapper was counted as the roster.** Muse ships its tools as ONE `type:"namespace"` entry named `muse` holding the callable functions, so the Responses-API `/_session` page read `tools · 1 · ≈13.2k tok` with a single `muse` row, while `/_context` (which already unwraps via `muse._flatten_namespace_tools`) listed 33 — Bogdan's report on session 01a0cb11. The page now counts and lists the unwrapped functions (what the model can call, biggest-first, per-function schema size), notes `in 1 namespace wrapper`, and still sizes the token figure on the wrapper as shipped. Codex's flat list passes through the same helper untouched. The capture summary already carried both numbers (`n_tools:1`, `n_functions:29`) and is unchanged.

@@ -3087,6 +3087,10 @@ def _tl_run():
 _tl_t = _thr.Thread(target=_tl_run, daemon=True); _tl_t.start(); _tl_t.join(timeout=5)
 check("/_timeline render terminates on colliding end-labels (no float infinite loop)",
       not _tl_t.is_alive() and "<svg" in (_tl_box.get("html") or ""))
+_tl_empty = lp._render_timeline_html("sess-collide-xyz", {"series": {"requests": []}})
+_tl_full = lp._render_timeline_html("sess-collide-xyz", _tl_report)
+check("/_timeline <title> names the 12-char session prefix (empty + full renders agree)",
+      all("<title>wirescope · cost over time · sess-collide</title>" in h for h in (_tl_empty, _tl_full)))
 
 # claudemd/useremail carriage is SUBAGENT-scoped (v4): the [wirescope:omit] lever
 # only shapes spawns, so MAIN-line claudemd is informational (legitimate context,

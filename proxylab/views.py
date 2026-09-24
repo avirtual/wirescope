@@ -2007,7 +2007,7 @@ def _render_timeline_html(session, report):
     crumb = '<p class="crumb"><a href="/_admin">&larr; sessions</a></p>'
     if not reqs:
         return ('<!doctype html><html><head><meta charset="utf-8">'
-                f'<title>wirescope · timeline</title><style>{_TL_CSS}</style></head>'
+                f'<title>wirescope · cost over time · {e(session[:12])}</title><style>{_TL_CSS}</style></head>'
                 f'<body>{crumb}<h1>Cost over time · {e(session)}</h1>'
                 '<p class="dim">No priced main-line requests captured for this '
                 'session yet.</p>' + foot + '</body></html>')
@@ -2057,7 +2057,7 @@ def _render_timeline_html(session, report):
     line = "".join(parts)
 
     return f"""<!doctype html><html><head><meta charset="utf-8">
-<title>wirescope · cost over time</title><style>{_TL_CSS}</style></head><body>
+<title>wirescope · cost over time · {e(session[:12])}</title><style>{_TL_CSS}</style></head><body>
 {crumb}
 <h1>Where the money went · {e(session)}</h1>
 <div class="sub">{n} main-line requests · total {m(total)} · main line only (subagents in /_report)</div>
