@@ -120,13 +120,23 @@ SPILLED_BODY_EPHEMERAL = ("[Runtime note: Clodex filed this body in full and car
                           "none of your long intent bodies in the transcript; every "
                           "new intent still needs its complete body; never write "
                           "this note.]")
+# t1131 (6cfae01d, live from the 2026-09-24 09:10Z relaunch): loop-minted seats
+# now carry their NEWEST long body, so the EPHEMERAL note was reworded.
+# Exact bytes off intent-spill.js:17.
+SPILLED_BODY_EPHEMERAL_T1131 = ("[Runtime note: Clodex carries your newest long "
+                                "intent body in full as an example and replaces "
+                                "earlier ones with this note; this body was "
+                                "delivered and filed in full. Every new intent "
+                                "still needs its complete body; never write this "
+                                "note.]")
 SPILLED_BODY_FIRST_T1128 = ("[Runtime note: Clodex carries your two newest long "
                             "intent bodies in full as examples and replaces earlier "
                             "ones with this note; this body was delivered and filed "
                             "in full. Every new intent still needs its complete "
                             "body; never write this note.]")
 FILLERS = (FILLER, SPILLED_BODY, SPILLED_BODY_FIRST, SPILLED_BODY_FIRST_T1118,
-           SPILLED_BODY_EPHEMERAL, SPILLED_BODY_FIRST_T1128)
+           SPILLED_BODY_EPHEMERAL, SPILLED_BODY_FIRST_T1128,
+           SPILLED_BODY_EPHEMERAL_T1131)
 FILLER_LINE = re.compile(
     r"^(?:" + "|".join(re.escape(f) for f in FILLERS) + r")\s*$", re.M)
 # Fourth shape (t1055/t1056, 2026-09-21 15:17): the Clodex-voiced ACK, which rides
