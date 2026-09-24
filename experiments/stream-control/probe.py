@@ -97,17 +97,21 @@ class Probe:
         while True:
             left = end - time.monotonic()
             if left <= 0:
-                return None
+                return self._timed_out(end)
             try:
                 obj = self.q.get(timeout=left)
             except queue.Empty:
-                return None
+                return self._timed_out(end)
             if obj is None:
                 return None
             if isinstance(obj, dict) and obj.get("_eof_err"):
                 continue
             if pred(obj):
                 return obj
+
+    def _timed_out(self, end):
+        self.log.append({"t": self.now(), "dir": "note", "msg": f"wait timed out at t={round(end - self.t0, 1)}s"})
+        return None
 
     def wait_result(self, limit=None):
         return self.wait(lambda o: o.get("type") == "result", limit)
@@ -219,8 +223,9 @@ def case_c_set_permission_mode():
     if resp and resp.get("response", {}).get("subtype") == "error":
         p.send(ctl("pm-2", subtype="set_permission_mode", mode="acceptEdits"))
         p.wait(lambda o: o.get("type") == "control_response", limit=15)
-    p.send(user("Use the Bash tool to run exactly: echo hi. Then reply with its output."))
-    answer_prompts(p, ["allow"])
+    p.send(user("Use the Write tool to create the file probe-mode.txt containing the word hi. Then reply DONE."))
+    answer_prompts(p, [])
+    p.log.append({"t": p.now(), "dir": "note", "msg": "scratch files: " + ",".join(sorted(os.listdir(p.cwd)))})
     p.close()
 
 
@@ -270,16 +275,6 @@ def case_f():
     p.close()
 
 
-CASES = {
-    "A": [case_a],
-    "B": [lambda c=c: case_b(c) for c in ["/context", "/cost", "/usage", "/model", "/model haiku", "/help",
-                                            "/compact", "/clear", "/config", "/status",
-                                            "/anthropic-skills:docs"]],
-    "C": [case_c_interrupt, case_c_interrupt_partial, case_c_set_model, case_c_set_permission_mode],
-    "D": [case_d],
-    "E": [case_e],
-    "F": [case_f],
-}
 
 
 def case_b_stateful():
@@ -295,11 +290,6 @@ def case_b_stateful():
     p.close()
 
 
-CASES["B2"] = [case_b_stateful]
-CASES["C1"] = [case_c_interrupt]
-CASES["C2"] = [case_c_interrupt_partial]
-CASES["C3"] = [case_c_set_model]
-CASES["C4"] = [case_c_set_permission_mode]
 
 
 def case_d_write(name="D-permission-host-write", args=("--permission-prompts", "host")):
@@ -308,6 +298,20 @@ def case_d_write(name="D-permission-host-write", args=("--permission-prompts", "
     answer_prompts(p, ["allow"])
     p.send(user("Use the Write tool to create the file probe-deny.txt containing the word hi. Reply DONE, or DENIED if it was refused. Do not retry."))
     answer_prompts(p, ["deny"])
+    p.log.append({"t": p.now(), "dir": "note", "msg": "scratch files: " + ",".join(sorted(os.listdir(p.cwd)))})
+    p.close()
+
+
+def case_e_tool_allowed():
+    p = Probe("E-midturn-input-tool-allowed", extra_args=["--permission-prompts", "host", "--permission-prompt-tool", "stdio",
+                                                          "--replay-user-messages"])
+    p.send(user("Do these steps in order. Step 1: use the Bash tool to run exactly: sleep 6; echo step1. "
+                "Step 2: use the Write tool to create step2.txt containing step1's output. Step 3: reply FIRST-DONE."))
+    p.wait(lambda o: o.get("type") == "assistant" and any(c.get("type") == "tool_use" for c in o["message"].get("content", [])), limit=30)
+    p.sleep(1)
+    p.send(user("Second message: reply with exactly: SECOND"))
+    answer_prompts(p, ["allow"] * 6)
+    p.wait_result(limit=40)
     p.log.append({"t": p.now(), "dir": "note", "msg": "scratch files: " + ",".join(sorted(os.listdir(p.cwd)))})
     p.close()
 
@@ -322,9 +326,24 @@ def case_e_textonly():
     p.close()
 
 
-CASES["D2"] = [case_d_write]
-CASES["D3"] = [lambda: case_d_write("D-permission-stdio-write", ("--permission-prompts", "host", "--permission-prompt-tool", "stdio"))]
-CASES["E2"] = [case_e_textonly]
+CASES = {
+    "A": [case_a],
+    "B": [lambda c=c: case_b(c) for c in ["/context", "/cost", "/usage", "/model", "/model haiku", "/help",
+                                            "/compact", "/clear", "/config", "/status",
+                                            "/anthropic-skills:docs"]],
+    "B2": [case_b_stateful],
+    "C1": [case_c_interrupt],
+    "C2": [case_c_interrupt_partial],
+    "C3": [case_c_set_model],
+    "C4": [case_c_set_permission_mode],
+    "D": [case_d],
+    "D2": [case_d_write],
+    "D3": [lambda: case_d_write("D-permission-stdio-write", ("--permission-prompts", "host", "--permission-prompt-tool", "stdio"))],
+    "E": [case_e],
+    "E2": [case_e_textonly],
+    "E3": [case_e_tool_allowed],
+    "F": [case_f],
+}
 
 
 if __name__ == "__main__":

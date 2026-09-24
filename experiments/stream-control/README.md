@@ -2,7 +2,8 @@
 
 CLI under test: `claude` 2.1.281 (Claude Code), binary `~/.local/share/claude/versions/2.1.281`.
 Every run: `claude -p --input-format stream-json --output-format stream-json --verbose --model claude-haiku-4-5-20251001 [extra]`, fresh empty temp cwd, `CLAUDE*`/`ANTHROPIC*` env vars stripped (so no proxy, no parent-session leakage), stdin held open as a live pipe.
-`probe.py <case>` reproduces a case (`A B B2 C1 C2 C3 C4 D D2 D3 E E2 F`, or `B:/cmd` for one slash command); `summarize.py runs/X.jsonl` prints a one-line-per-event view.
+Only the cwd was neutral: user-level `~/.claude` config (settings, synced skills such as `anthropic-skills:*`, any user allow rules) loaded in every run.
+`probe.py <case>` reproduces a case (`A B B2 C1 C2 C3 C4 D D2 D3 E E2 E3 F`, or `B:/cmd` for one slash command; no argument runs every case once); `summarize.py runs/X.jsonl` prints a one-line-per-event view.
 Transcripts in `runs/` are trimmed at write time: `system/thinking_tokens` lines dropped (counted in a trailing note), init `tools`/`skills`/`mcp_servers` dropped, rate-limit events reduced to their status, strings capped at 600 chars.
 `total_cost_usd` in `result` is cumulative per process, so a run's cost is its last result's value.
 
@@ -28,15 +29,16 @@ Transcripts in `runs/` are trimmed at write time: `system/thinking_tokens` lines
 | C interrupt | `control_request {subtype:"interrupt"}` 2s into a long turn | `control_response success {still_queued:[]}` within 1 ms, then `user` "[Request interrupted by user]", `result/error_during_execution` is_error true, `errors:["[ede_diagnostic] …"]`; the next user msg answered normally | works |
 | C set_model | `{subtype:"set_model", model:"claude-sonnet-4-5"}` between turns | `user` `<local-command-stdout>Set model to …` (isReplay) then `control_response success` with no `response` body; next turn `init.model` claude-sonnet-4-5, `message.model` claude-sonnet-4-5-20250929 | works, effect real |
 | C set_model bad | `model:"not-a-real-model"` | `control_response error` "Model 'not-a-real-model' not found", `error_code:"catalog_unknown"` | error, clean |
-| C set_permission_mode | `mode:"nonsense"` / `"bypassPermissions"` / `"acceptEdits"` | error `invalid_mode` (lists the valid modes) / error `bypass_not_launched` / success `{mode:"acceptEdits"}` plus `system/status` with `permissionMode:"acceptEdits"`; next `init.permissionMode` acceptEdits | works; bypass refused unless launched with the flag |
+| C set_permission_mode | `mode:"nonsense"` / `"bypassPermissions"` / `"acceptEdits"` | error `invalid_mode` (lists the valid modes) / error `bypass_not_launched` / success `{mode:"acceptEdits"}` plus `system/status` with `permissionMode:"acceptEdits"`; next `init.permissionMode` acceptEdits; then a Write (auto-denied under `default` in D-permission-host-write) succeeded with no prompt and the file exists | works, effect real; bypass refused unless launched with the flag |
 | D `--permission-prompts host` only | prompts needing Bash `echo` (runs/D-permission-host), Write (runs/D-permission-host-write); a Bash `touch` run behaved like `echo` but its transcript was discarded | Bash ran with no prompt at all; Write was auto-denied: `system/permission_denied` + error `tool_result` "…you haven't granted it yet."; NO `can_use_tool` on stdout | no prompt reaches the host |
 | D `--permission-prompts host --permission-prompt-tool stdio` | Write, answered allow; Write, answered deny | `control_request {subtype:"can_use_tool", tool_name, display_name, input, description, permission_suggestions:[{type:"setMode",mode:"acceptEdits",destination:"session"}], tool_use_id}`; allow reply → file created; deny reply → error `tool_result` with our message text, model says DENIED; file absent | works |
-| E mid-turn input (tool turn) | msg 2 sent 1.5s into a turn that went on to call Write | ONE `result`, num_turns 2: after the Write tool_result the next assistant message answered "SECOND"; the task of msg 1 was abandoned | merged in at the next tool boundary |
+| E mid-turn input (denied tool) | msg 2 sent 1.5s into a turn that went on to call Write | ONE `result`, num_turns 2, no second `result` in the following 40s: msg 2 was folded into the running turn after msg 1's Write was permission-denied; the model answered "SECOND" and msg 1's task did not complete | folded into the running turn |
+| E3 mid-turn input (allowed tools, `--permission-prompt-tool stdio --replay-user-messages`) | 3-step prompt (Bash `sleep 6; echo step1`, Write, reply FIRST-DONE); msg 2 sent 1s after the Bash tool_use | msg 2 replayed (`isReplay`) right after the Bash `tool_result`, inside turn 1; the model saw it (its thinking names it), finished steps 2-3, answered "FIRST-DONE"; ONE `result` num_turns 3; no second `result` and no "SECOND" in the following 40s | folded into the running turn at the tool boundary; msg 2 never got its own turn |
 | E2 mid-turn input (text-only, `--tools ""`) | msg 2 sent while msg 1 still generating | msg 1 finished in full with its own `result`, then a fresh `init` and msg 2 answered with its own `result` | queued until after turn 1 |
 | F `--replay-user-messages --include-partial-messages` | 1 prompt, then `/cost` | replay: each stdin user msg echoed back as `type:"user"` with `isReplay:true`, `uuid`, `timestamp` (emitted when the turn starts, not on receipt); partial: `stream_event` wrapping raw API events `message_start`, `content_block_start/delta/stop` (thinking_delta, signature_delta, text_delta), `message_delta` (usage), `message_stop`; plus `system/status` "requesting" before each API call | works |
 
 No run hung; every process exited 0 within ~1s of stdin close.
-Total spend across all committed runs: $0.4984 (sum of each run's final cumulative `total_cost_usd`); a few discarded exploratory runs are not included (see report).
+Total spend across all committed runs: $0.5157 (sum of each run's final cumulative `total_cost_usd`); a few discarded exploratory runs are not included (see report).
 
 ## Excerpts
 
@@ -89,6 +91,9 @@ out {"type":"control_response","response":{"subtype":"error","request_id":"pm-0"
 out {"type":"control_response","response":{"subtype":"error","request_id":"pm-1","error":"Cannot set permission mode to bypassPermissions because the session was not launched with --dangerously-skip-permissions","error_code":"bypass_not_launched"}}
 out {"type":"control_response","response":{"subtype":"success","request_id":"pm-2","response":{"mode":"acceptEdits"}}}
 out {"type":"system","subtype":"status","status":null,"permissionMode":"acceptEdits"}
+out {"type":"assistant","message":{"content":[{"type":"tool_use","name":"Write","input":{"file_path":"…/probe-mode.txt","content":"hi"}}]}}
+out {"type":"user","message":{"content":[{"type":"tool_result","content":"File created successfully at: …/probe-mode.txt …"}]}}
+note scratch files: probe-mode.txt
 ```
 
 D, `--permission-prompts host` without `--permission-prompt-tool stdio`:
@@ -106,13 +111,24 @@ D, with `--permission-prompt-tool stdio`:
 note  scratch files: probe-allow.txt
 ```
 
-E, tool turn (msg 2 folded in):
+E, denied-tool turn (msg 2 folded in):
 ```
 2.304  in  {"type":"user","message":{"content":"Second message: reply with exactly: SECOND"}}
 10.206 out assistant tool_use Write numbers.txt
 10.21  out {"type":"system","subtype":"permission_denied","tool_name":"Write",…}
 11.54  out {"type":"assistant","message":{"content":[{"type":"text","text":"SECOND"}]}}
 11.561 out {"type":"result","subtype":"success","num_turns":2,"result":"SECOND"}
+```
+
+E3, allowed-tool turn (msg 2 folded in, never answered on its own):
+```
+4.436  in  {"type":"user","message":{"content":"Second message: reply with exactly: SECOND"}}
+9.6    out {"type":"user","message":{"content":[{"type":"tool_result","content":"step1"}]}}
+9.611  out {"type":"user","message":{"content":"Second message: reply with exactly: SECOND"},"isReplay":true}
+12.673 out assistant thinking "…But I also received a message asking me to reply with \"SECOND\"…"
+13.764 out {"type":"control_request","request":{"subtype":"can_use_tool","tool_name":"Write",…}}
+15.685 out {"type":"result","subtype":"success","num_turns":3,"result":"FIRST-DONE"}
+55.688 note wait timed out at t=55.7s
 ```
 
 E2, text-only turn (msg 2 queued):
@@ -140,6 +156,8 @@ Found by searching the 2.1.281 binary with Python `re` (ugrep refused the contex
 
 ## Inferred, not observed
 
-- Why Bash `echo`/`touch` ran with no prompt in default mode (D, first run): not investigated; a read-only/safe-command classifier is a guess.
+- Why Bash `echo`/`touch` ran with no prompt in default mode (D, first run): not investigated; a safe-command classifier or a user-level allow rule are both guesses.
 - `interrupt` with `cancel_queued:true`, and interrupting a turn that has a user message queued behind it: not tried.
 - Behaviour of the interactive TTY-only commands in `terminal_slash_commands` (`doctor`, `color`, `focus`, `reload-plugins`): not tried.
+- Whether a mid-turn message ever gets its own turn when the running turn keeps calling tools: in E and E3 it did not, but E3 is one run and the model chose to finish the original task.
+- Transcripts written before the harness logged `wait timed out` notes (all except C-set_permission_mode and E3) show a stalled wait only as a time gap.
