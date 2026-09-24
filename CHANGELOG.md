@@ -6,6 +6,7 @@ One entry per tag; a line per meaningful change; measurements inline where they 
 Deep rationale lives in the module docstrings and INTEGRATION.md / SUBSCRIBERS.md / WIRESCOPE.md — this file is the "what changed when" index.
 
 ## Unreleased
+- /_timeline: the full render's `<h1>` now reads `Cost over time · <session>`, matching the empty render and the tab title.
 - /_timeline: both renders (empty and full) title the tab `wirescope · cost over time · <session[:12]>`, so several open timeline tabs are distinguishable.
 - `scripts/run-tests.js`: runs every root `test_*.py` sequentially, one line per suite, last line `TOTALS: <p> pass, <f> fail, <n> tests`; exits 1 on any failure.
 

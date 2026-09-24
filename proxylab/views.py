@@ -2059,7 +2059,7 @@ def _render_timeline_html(session, report):
     return f"""<!doctype html><html><head><meta charset="utf-8">
 <title>wirescope · cost over time · {e(session[:12])}</title><style>{_TL_CSS}</style></head><body>
 {crumb}
-<h1>Where the money went · {e(session)}</h1>
+<h1>Cost over time · {e(session)}</h1>
 <div class="sub">{n} main-line requests · total {m(total)} · main line only (subagents in /_report)</div>
 <div class="card"><svg viewBox="0 0 940 320">{pie_spine}{pie_content}</svg>
 <div class="cap"><b>Left (exact):</b> every billed dollar is <b>read</b> (consuming the window — {m(cached)} cached + {m(uncached)} uncached, both reading input), <b>write</b> (the toll to cache so later reads are ~10&times; cheaper), or <b>generation</b> (output tokens). <b>Right (estimate):</b> the read dollars apportioned to the content re-read, by token share.</div></div>
