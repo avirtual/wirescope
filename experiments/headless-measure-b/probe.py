@@ -187,7 +187,84 @@ def m17(model=None, name="M17-set_model-system_prompt"):
               extra=["--append-system-prompt", "APPEND-MARKER-17: be terse."], between={1: setm})
 
 
-CASES = {"M10b": m10b, "M14": m14, "M15": m15, "M16": m16, "M17": m17, "M17b": lambda: m17("claude-sonnet-4-5", "M17b-set_model-other-model-system_prompt"), "M18": m18, "M19": m19,
+HOOK_ALLOW = json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "allow"}})
+
+
+def hook_args(marker):
+    cmd = f"cat >> {marker}; echo >> {marker}; echo '{HOOK_ALLOW}'"
+    hooks = {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": cmd}]}]}
+    return ["--settings", json.dumps({"hooks": hooks}), "--replay-user-messages", "--include-partial-messages"]
+
+
+def queue_keys(o, path=""):
+    out = []
+    if isinstance(o, dict):
+        for k, v in o.items():
+            if "queue" in k.lower():
+                out.append((path + "." + k, v))
+            out += queue_keys(v, path + "." + k)
+    elif isinstance(o, list):
+        for i, v in enumerate(o):
+            out += queue_keys(v, f"{path}[{i}]")
+    return out
+
+
+def is_tool_result(o):
+    c = o.get("message", {}).get("content") if o.get("type") == "user" else None
+    return isinstance(c, list) and any(x.get("type") == "tool_result" for x in c)
+
+
+def is_text_delta(o):
+    return (o.get("type") == "stream_event" and o.get("event", {}).get("type") == "content_block_delta"
+            and o["event"].get("delta", {}).get("type") == "text_delta")
+
+
+def hooked_run(name, prompt, trigger, delay, msg2="Also reply with exactly the word SECOND"):
+    marker = os.path.join(os.path.realpath(t5.tempfile.mkdtemp(prefix="hook-", dir="/tmp")), "pretooluse.jsonl")
+    ver = t5.subprocess.run(["claude", "--version"], capture_output=True, text=True).stdout.strip()
+    p = Probe(name, extra_args=hook_args(marker))
+    p.note({"claude_version": ver, "marker": marker})
+    p.send(user(prompt))
+    p.wait(trigger, limit=60)
+    p.sleep(delay)
+    p.send(user(msg2))
+    p.wait_result(limit=90)
+    p.drain(30)
+    hooks = []
+    if os.path.exists(marker):
+        with open(marker) as f:
+            hooks = [json.loads(l) for l in f if l.strip()]
+    p.row_facts(name, {"claude_version": ver,
+                       "inits": sum(1 for o in p.lines if o.get("subtype") == "init"),
+                       "queue_like_fields": [{"type": o.get("type"), "subtype": o.get("subtype"), "hits": h}
+                                             for o in p.lines for h in [queue_keys(o)] if h],
+                       "pretooluse_hook_calls": [{k: h.get(k) for k in ("hook_event_name", "tool_name", "tool_input", "tool_use_id")}
+                                                 for h in hooks]})
+    p.close()
+    home = os.path.expanduser("~")
+    path = os.path.join(t5.RUNS, name + ".jsonl")
+    with open(path) as f:
+        body = f.read().replace(home, "~")
+    with open(path, "w") as f:
+        f.write(body)
+    return p
+
+
+def m16a():
+    hooked_run("M16a-hook-three-bash",
+               "Do these steps strictly one at a time, waiting for each result before starting the next; never batch tool calls. "
+               "Step 1: use the Bash tool to run exactly: sleep 3; echo A. Step 2: use the Bash tool to run exactly: sleep 3; echo B. "
+               "Step 3: use the Bash tool to run exactly: sleep 3; echo C. Step 4: reply with exactly the word THIRD-DONE.",
+               is_tool_result, 0)
+
+
+def m16b():
+    hooked_run("M16b-hook-text-turn",
+               "Without using any tools, write a story of about 300 words about a lighthouse keeper.",
+               is_text_delta, 1)
+
+
+CASES = {"M16a": m16a, "M16b": m16b, "M10b": m10b, "M14": m14, "M15": m15, "M16": m16, "M17": m17, "M17b": lambda: m17("claude-sonnet-4-5", "M17b-set_model-other-model-system_prompt"), "M18": m18, "M19": m19,
          "M20": m20}
 
 if __name__ == "__main__":
