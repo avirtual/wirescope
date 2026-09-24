@@ -1,0 +1,10 @@
+{"t": 0.0, "wall": 1790254178.639165, "dir": "argv", "argv": ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--model", "claude-haiku-4-5-20251001", "--resume", "ca05ab1d-feb1-4af5-849d-8384e2b4ba96"], "cwd": "/private/tmp/sr-fw1_gqj9"}
+{"t": 0.002, "dir": "note", "msg": "idle 6s before any input, to see what is emitted at start"}
+{"t": 0.608, "wall": 1790254179.247, "dir": "err", "msg": "No conversation found with session ID: ca05ab1d-feb1-4af5-849d-8384e2b4ba96"}
+{"t": 0.608, "wall": 1790254179.247, "dir": "out", "msg": {"type": "result", "subtype": "error_during_execution", "duration_ms": 0, "duration_api_ms": 0, "is_error": true, "num_turns": 0, "stop_reason": null, "session_id": "ca05ab1d-feb1-4af5-849d-8384e2b4ba96", "total_cost_usd": 0, "usage": {"output_tokens_details": {"thinking_tokens": 0}, "input_tokens": 0, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "output_tokens": 0, "server_tool_use": {"web_search_requests": 0, "web_fetch_requests": 0}, "service_tier": "standard", "cache_creation": {"ephemeral_1h_input_tokens": 0, "ephemeral_5m_input_tokens": 0}, "inference_geo": "", "iterations": [], "speed": "standard"}, "modelUsage": {}, "permission_denials": [], "uuid": "2bcc42e6-faa4-4865-bb1d-2eda9804f0fb", "errors": ["No conversation found with session ID: ca05ab1d-feb1-4af5-849d-8384e2b4ba96"], "result_index": 0}}
+{"t": 1.388, "dir": "in", "msg": {"type": "user", "message": {"role": "user", "content": "What was the first message I sent you in this conversation? Quote it exactly, then stop."}}}
+{"t": 1.388, "dir": "note", "msg": "stdin broken pipe"}
+{"t": 61.393, "dir": "note", "msg": "wait timed out at t=61.4s"}
+{"t": 61.393, "dir": "note", "msg": {"label": "resume NEW id after clear", "init_session_ids": [], "result_session_ids": ["ca05ab1d-feb1-4af5-849d-8384e2b4ba96"], "answer": null}}
+{"t": 61.393, "dir": "note", "msg": "stdin closed"}
+{"t": 61.594, "dir": "exit", "rc": 1}
