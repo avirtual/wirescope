@@ -221,7 +221,7 @@ PLACEHOLDER_PROSE_BYTES = ("(This turn's text was delivered in full; "
 PLACEHOLDER_PROSE = re.compile(
     r"^" + re.escape(PLACEHOLDER_PROSE_BYTES) + r"\s*$", re.M)
 BODY_VERBS = (r"dm|shout|memory remember|"
-              r"task (?:add|done|reject|respec|cancel|accept)|"
+              r"task (?:add|done|reject|respec|cancel)|"
               r"team (?:template-save|prompt-save)")
 PLACEHOLDER_HEAD = re.compile(
     r"^\[agent:(?:" + BODY_VERBS + r")\b[^\]\n]*\][^\n]{0,200}\s*\Z", re.M)
