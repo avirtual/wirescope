@@ -1,0 +1,10 @@
+{"t": 0.0, "wall": 1790254265.802024, "dir": "argv", "argv": ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--model", "claude-haiku-4-5-20251001", "--resume", "f84546ba-b67e-4d07-a0c9-32a319b6c3f7"], "cwd": "/private/tmp/sr-qjq_0pbb"}
+{"t": 0.003, "dir": "note", "msg": "idle 6s before any input, to see what is emitted at start"}
+{"t": 0.707, "wall": 1790254266.509, "dir": "err", "msg": "No conversation found with session ID: f84546ba-b67e-4d07-a0c9-32a319b6c3f7"}
+{"t": 0.707, "wall": 1790254266.509, "dir": "out", "msg": {"type": "result", "subtype": "error_during_execution", "duration_ms": 0, "duration_api_ms": 0, "is_error": true, "num_turns": 0, "stop_reason": null, "session_id": "f84546ba-b67e-4d07-a0c9-32a319b6c3f7", "total_cost_usd": 0, "usage": {"output_tokens_details": {"thinking_tokens": 0}, "input_tokens": 0, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "output_tokens": 0, "server_tool_use": {"web_search_requests": 0, "web_fetch_requests": 0}, "service_tier": "standard", "cache_creation": {"ephemeral_1h_input_tokens": 0, "ephemeral_5m_input_tokens": 0}, "inference_geo": "", "iterations": [], "speed": "standard"}, "modelUsage": {}, "permission_denials": [], "uuid": "32d59273-782f-4bba-b1d0-e47da32d8fa0", "errors": ["No conversation found with session ID: f84546ba-b67e-4d07-a0c9-32a319b6c3f7"], "result_index": 0}}
+{"t": 1.482, "dir": "in", "msg": {"type": "user", "message": {"role": "user", "content": "List every message I have sent you in this conversation, verbatim, then stop. Did I ever mention EGRET-15?"}}}
+{"t": 1.482, "dir": "note", "msg": "stdin broken pipe"}
+{"t": 61.486, "dir": "note", "msg": "wait timed out at t=61.5s"}
+{"t": 61.486, "dir": "note", "msg": {"label": "resume NEW id after clear plus one turn", "init_session_ids": [], "result_session_ids": ["f84546ba-b67e-4d07-a0c9-32a319b6c3f7"], "answer": null}}
+{"t": 61.486, "dir": "note", "msg": "stdin closed"}
+{"t": 61.689, "dir": "exit", "rc": 1}
