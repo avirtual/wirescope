@@ -45,6 +45,7 @@ class Server:
         self.t0 = time.time()
         self.lines = []
         self.lock = threading.Condition()
+        self.wlock = threading.Lock()
         self.next_id = 1
         self.on_request = on_request
         self.dropped = {}
@@ -88,9 +89,10 @@ class Server:
                 self.log("err", line.strip())
 
     def send(self, obj):
-        self.log("out", obj)
-        self.p.stdin.write(json.dumps(obj) + "\n")
-        self.p.stdin.flush()
+        with self.wlock:
+            self.log("out", obj)
+            self.p.stdin.write(json.dumps(obj) + "\n")
+            self.p.stdin.flush()
 
     def request(self, method, params=None):
         rid = self.next_id
@@ -316,7 +318,10 @@ def mid_turn(case, first, method, delay_after, tool):
     r = s.turn(tid, first, wait=False)
     turn_id = r["result"]["turn"]["id"]
     trigger = "item/commandExecution/outputDelta" if tool else "item/agentMessage/delta"
-    trig = s.wait(lambda o: o.get("method") in (trigger, "item/started") and (not tool or o.get("method") == trigger or (o.get("params", {}).get("item", {}).get("type") == "commandExecution")), 90, start=m)
+    if tool:
+        s.wait(lambda o: o.get("method") == "item/started" and o.get("params", {}).get("item", {}).get("type") == "commandExecution", 90, start=m)
+    else:
+        s.wait(lambda o: o.get("method") == trigger, 90, start=m)
     time.sleep(delay_after)
     params = {"threadId": tid, "input": [{"type": "text", "text": "Also reply with exactly the word SECOND.", "text_elements": []}]}
     if method == "turn/steer":
@@ -336,11 +341,22 @@ TOOL = "Use the shell tool to run exactly: sleep 6; echo step1 . Then reply with
 
 
 def case_E1():
-    mid_turn("E1-text-turnstart", STORY, "turn/start", 0.5, False)
+    mid_turn("E1-text-turnstart", STORY, "turn/start", 1.0, False)
 
 
 def case_E2():
-    mid_turn("E2-text-steer", STORY, "turn/steer", 0.5, False)
+    mid_turn("E2-text-steer", STORY, "turn/steer", 1.0, False)
+
+
+def case_C4():
+    s = Server("C4-approval-switch", on_request=answering({"item/commandExecution/requestApproval": ["accept"]}))
+    s.init()
+    tid = start_thread(s, approvalPolicy="never", sandbox="workspace-write")
+    s.turn(tid, "Use the shell tool to run exactly: touch never.txt . Then reply DONE or FAILED.")
+    s.turn(tid, "Use the shell tool to run exactly: touch untrusted.txt . Then reply DONE or FAILED.", approvalPolicy="untrusted")
+    s.turn(tid, "Use the shell tool to run exactly: touch sticky.txt . Then reply DONE or FAILED.")
+    s.log("meta", {"files": sorted(os.listdir(s.cwd))})
+    s.close()
 
 
 def case_E3():
@@ -381,7 +397,7 @@ def case_H():
     s.close()
 
 
-CASES = {"H": case_H, "A": case_A, "B": case_B, "B2": case_B2, "C1": case_C1, "C2": case_C2, "C3": case_C3, "D": case_D, "E1": case_E1, "E2": case_E2, "E3": case_E3, "E4": case_E4, "F": case_F, "G": case_G}
+CASES = {"H": case_H, "A": case_A, "B": case_B, "B2": case_B2, "C1": case_C1, "C2": case_C2, "C3": case_C3, "C4": case_C4, "D": case_D, "E1": case_E1, "E2": case_E2, "E3": case_E3, "E4": case_E4, "F": case_F, "G": case_G}
 
 if __name__ == "__main__":
     for c in sys.argv[1:] or list(CASES):
