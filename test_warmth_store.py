@@ -552,6 +552,15 @@ check("opus-5.5 dated id does not fall back to opus-5",
 check("opus-5 itself is untouched by the 5.5 row",
       lp._price_for("claude-opus-5")["in"] == 5.0
       and lp._price_for("claude-opus-5")["cache_read"] == 0.50)
+# sonnet-5.5 (2026-09-28): same rates as sonnet-5, own row so a repricing of
+# either cannot ride the "claude-sonnet-5" prefix onto the other.
+check("sonnet-5.5 priced $2/$10, writes 2.50/4, read $0.20 (0.1x)",
+      lp._price_for("claude-sonnet-5-5") == {"in": 2.0, "out": 10.0,
+                                             "cache_write_5m": 2.50,
+                                             "cache_write_1h": 4.0,
+                                             "cache_read": 0.20})
+check("sonnet-5.5 has no fast-mode row (fast is opus-only)",
+      lp._price_for("claude-sonnet-5-5", speed="fast")["in"] == 2.0)
 # fast mode: opus-5.5 fast is $8/$40 with its own 0.05x read stacked on the fast
 # base; opus-5 fast stays $10/$50/$1.00. The response's usage.speed drives it.
 check("opus-5.5 fast row: $8/$40, read $0.40, writes 10/16",

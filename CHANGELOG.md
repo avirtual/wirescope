@@ -5,6 +5,9 @@ Convention: add the new version's entry at the top of the release-history sectio
 One entry per tag; a line per meaningful change; measurements inline where they justify the change.
 Deep rationale lives in the module docstrings and INTEGRATION.md / SUBSCRIBERS.md / WIRESCOPE.md — this file is the "what changed when" index.
 
+## Unreleased
+- billing: `claude-sonnet-5-5` (Sonnet 5.5, 2026-09-28) gets its own price row at sonnet-5's rates ($2/$10, writes $2.50/$4, read $0.20). The `claude-sonnet-5` prefix already priced it correctly; the row stops a future repricing of either model from carrying over to the other.
+
 ## v0.6.75 — 2026-09-28 — /_admin: a session row lists its recent subagents, not days of them
 
 - **/_admin subagent rows are capped.** A long-lived seat's row listed every subagent it ever ran, days old included. The row now lists at most 5, newest first, active within 24h; the rest fold into one `↳ +N older subagents · $X (all)` line whose cost keeps the sub rows summing to the session total, linking to `/_status?session=` for the full list. `/_status` and `/_session` are unchanged. Knobs: `views.ADMIN_SUB_MAX_SHOWN` / `ADMIN_SUB_MAX_AGE_S`.
