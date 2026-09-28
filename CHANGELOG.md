@@ -5,7 +5,9 @@ Convention: add the new version's entry at the top of the release-history sectio
 One entry per tag; a line per meaningful change; measurements inline where they justify the change.
 Deep rationale lives in the module docstrings and INTEGRATION.md / SUBSCRIBERS.md / WIRESCOPE.md — this file is the "what changed when" index.
 
-## Unreleased
+## v0.6.76 — 2026-09-28 — Sonnet 5.5: side-calls downshift to it, and it has its own price row
+
+- `SIDECALL_MODEL` default: `claude-sonnet-5` → `claude-sonnet-5-5`. WebFetch/WebSearch utility side-calls from opus/fable sessions now downshift to Sonnet 5.5; same price, newer model. A session already on any sonnet or haiku is still left alone. `SIDECALL_MODEL=<id>` still overrides.
 - billing: `claude-sonnet-5-5` (Sonnet 5.5, 2026-09-28) gets its own price row at sonnet-5's rates ($2/$10, writes $2.50/$4, read $0.20). The `claude-sonnet-5` prefix already priced it correctly; the row stops a future repricing of either model from carrying over to the other.
 
 ## v0.6.75 — 2026-09-28 — /_admin: a session row lists its recent subagents, not days of them

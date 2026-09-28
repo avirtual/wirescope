@@ -4584,23 +4584,25 @@ def _mk_websearch(model="claude-fable-5"):
                 {"type": "text", "text": "Perform a web search for the query: foo"}]}]}
 
 check("sidecall: default target is sonnet (on without env)",
-      lp.transforms.SIDECALL_MODEL == "claude-sonnet-5")
+      lp.transforms.SIDECALL_MODEL == "claude-sonnet-5-5")
 
 _scf = _mk_webfetch()
 _r = lp.transforms._sidecall_downshift(_scf)
 check("sidecall: webfetch fable->sonnet, output_config dropped",
-      _r and _r["kind"] == "webfetch" and _scf["model"] == "claude-sonnet-5"
+      _r and _r["kind"] == "webfetch" and _scf["model"] == "claude-sonnet-5-5"
       and "output_config" not in _scf and _r["dropped"] == ["output_config"])
 
 _scs = _mk_websearch()
 _r = lp.transforms._sidecall_downshift(_scs)
 check("sidecall: websearch fable->sonnet",
-      _r and _r["kind"] == "websearch" and _scs["model"] == "claude-sonnet-5")
+      _r and _r["kind"] == "websearch" and _scs["model"] == "claude-sonnet-5-5")
 
 check("sidecall: haiku session never upshifted",
       lp.transforms._sidecall_downshift(_mk_webfetch("claude-haiku-4-5-20251001")) is None)
 check("sidecall: sonnet session untouched (already at family)",
       lp.transforms._sidecall_downshift(_mk_webfetch("claude-sonnet-5")) is None)
+check("sidecall: sonnet-5.5 session untouched (== target)",
+      lp.transforms._sidecall_downshift(_mk_webfetch("claude-sonnet-5-5")) is None)
 
 _ncm = _mk_webfetch()
 _ncm["messages"][0]["content"][0]["cache_control"] = {"type": "ephemeral"}
