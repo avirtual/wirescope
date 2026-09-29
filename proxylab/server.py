@@ -1984,7 +1984,8 @@ async def handler(request: Request) -> Response:
         return StreamingResponse(iter([blob]), status_code=200,
                                  media_type="text/event-stream")
 
-    nudge = transforms_mod._nudge_swallow_decision(nudge_pre, session_id)
+    nudge = ("deliver_inject" not in record
+             and transforms_mod._nudge_swallow_decision(nudge_pre, session_id))
     if nudge:
         msg_id = f"msg_nudgeswallow_{n:06d}"
         blob = transforms_mod._synth_empty_end_turn_sse(model, msg_id)

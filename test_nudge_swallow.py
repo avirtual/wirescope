@@ -18,7 +18,7 @@ THINKING_ONLY_SSE = "".join([
     _ev("message_start", {"type": "message_start", "message": {
         "id": "msg_up", "type": "message", "role": "assistant", "model": "claude-opus-5-5",
         "content": [], "stop_reason": None, "stop_sequence": None,
-        "usage": {"input_tokens": 5, "output_tokens": 0}}}),
+        "usage": {"input_tokens": 5, "output_tokens": 0, "cache_read_input_tokens": 4096}}}),
     _ev("content_block_start", {"type": "content_block_start", "index": 0,
                                 "content_block": {"type": "thinking", "thinking": "", "signature": ""}}),
     _ev("content_block_delta", {"type": "content_block_delta", "index": 0,
@@ -59,6 +59,8 @@ os.environ.pop("WIRESCOPE_PASSTHROUGH", None)
 
 import logproxy as lp  # noqa: E402
 from proxylab import core as core_mod  # noqa: E402
+from proxylab import hints as hints_mod  # noqa: E402
+from proxylab import report as report_mod  # noqa: E402
 from proxylab import transforms as t  # noqa: E402
 from proxylab import writer as writer_mod  # noqa: E402
 from starlette.testclient import TestClient  # noqa: E402
@@ -280,6 +282,10 @@ check("synthetic .response.sse written", any(p.read_bytes() == r.content for p i
 st = c.get("/_status").json()
 check("/_status proxy.nudge_swallowed counts per agent",
       st["proxy"].get("nudge_swallowed") == {"seat-a": 1}, st["proxy"].get("nudge_swallowed"))
+check("swallowed turn is not a cache bust in bust_series",
+      report_mod.bust_series(SID)["n_busts"] == 0, report_mod.bust_series(SID)["n_busts"])
+r = post(ROUTE, NUDGE_TOOL)
+check("identical repeat nudge after a swallow: forwarded upstream", len(STUB_SEEN) == 1, len(STUB_SEEN))
 ident = c.get("/_identity").json()
 check("/_identity capabilities.swallow_empty_nudge", ident["capabilities"].get("swallow_empty_nudge") == "routed",
       ident["capabilities"].get("swallow_empty_nudge"))
@@ -304,6 +310,24 @@ post(ROUTE, typed)
 check("typed literal NUDGE after a text reply: forwarded upstream", len(STUB_SEEN) == 1, len(STUB_SEEN))
 check("counter unchanged by forwarded requests",
       c.get("/_status").json()["proxy"].get("nudge_swallowed") == {"seat-a": 1})
+
+post(ROUTE, PRIOR_TOOL)
+t.DELIVER_PROTOTYPE = True
+t._DELIVER_QUEUE[SID] = ["[agent:from peer] queued dm"]
+post(ROUTE, NUDGE_TOOL)
+check("nudge carrying a DELIVER_PROTOTYPE injected dm: forwarded upstream",
+      len(STUB_SEEN) == 1 and b"queued dm" in STUB_SEEN[0]["body"], len(STUB_SEEN))
+t.DELIVER_PROTOTYPE = False
+
+hints_mod.set_hints({"hints": [{"id": "nudge-tail", "text": "tail hint text"}]}, agent="seat-a")
+post(ROUTE, PRIOR_TOOL)
+check("tail hint lands after the last block of the forwarded request",
+      len(STUB_SEEN) == 1
+      and "tail hint text" in json.loads(STUB_SEEN[0]["body"])["messages"][-1]["content"][-1]["text"])
+post(ROUTE, NUDGE_TOOL)
+check("nudge with a tail hint set: swallowed (match is on the pre-transform body)",
+      STUB_SEEN == [], len(STUB_SEEN))
+hints_mod.clear_hints(agent="seat-a")
 
 if FAILS:
     print(f"\n{len(FAILS)} FAILED: {FAILS}")

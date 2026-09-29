@@ -3654,6 +3654,7 @@ NUDGE_TEXT = ("[Your previous response had no visible output. Please continue "
               "and produce a user-visible response.]")
 _NUDGE_SWALLOWED = collections.Counter()
 _NUDGE_PRIOR = collections.OrderedDict()
+_NUDGE_SPENT = collections.OrderedDict()
 _NUDGE_PRIOR_MAX = 2000
 
 
@@ -3718,12 +3719,19 @@ def _nudge_swallow_decision(pre, session_id):
     prior = _NUDGE_PRIOR.get(session_id)
     if prior is None or prior != pre["candidate"]:
         return None
+    if _NUDGE_SPENT.get(session_id) == pre["candidate"]:
+        return None
+    _NUDGE_SPENT[session_id] = pre["candidate"]
+    _NUDGE_SPENT.move_to_end(session_id)
+    while len(_NUDGE_SPENT) > _NUDGE_PRIOR_MAX:
+        _NUDGE_SPENT.popitem(last=False)
     return {"tail": pre["tail"]}
 
 
 def _nudge_note_forwarded(pre, session_id):
     if not (pre and session_id):
         return
+    _NUDGE_SPENT.pop(session_id, None)
     _NUDGE_PRIOR[session_id] = pre["digest"]
     _NUDGE_PRIOR.move_to_end(session_id)
     while len(_NUDGE_PRIOR) > _NUDGE_PRIOR_MAX:
