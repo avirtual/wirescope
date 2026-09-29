@@ -82,91 +82,126 @@ META = {"user_id": json.dumps({"device_id": "dev", "account_uuid": "acct",
 CC = {"type": "ephemeral", "ttl": "1h"}
 
 
-def body(prev_content, last_content, stream=True):
+HIST = [{"role": "user", "content": [{"type": "text", "text": "do the thing"}]},
+        {"role": "assistant", "content": [{"type": "thinking", "thinking": "plan", "signature": "s0"},
+                                          {"type": "text", "text": "On it."}]}]
+TOOL_USE = {"type": "tool_use", "id": "toolu_01Gb", "name": "Bash",
+            "input": {"command": "echo x >> journal.md"}}
+TOOL_RESULT = {"tool_use_id": "toolu_01Gb", "type": "tool_result",
+               "content": "(Bash completed with no output)", "is_error": False}
+NUDGE_BLOCK = {"type": "text", "text": NUDGE, "cache_control": CC}
+DM = "[agent:from clodex] ticket t1434 landed"
+
+
+def req(messages, stream=True, system="You are Claude Code, Anthropic's official CLI."):
     b = {"model": "claude-opus-5-5", "max_tokens": 64000, "metadata": META,
-         "messages": [{"role": "user", "content": [{"type": "text", "text": "do the thing"}]},
-                      {"role": "assistant", "content": prev_content},
-                      {"role": "user", "content": last_content}]}
+         "system": [{"type": "text", "text": system}], "messages": messages}
     if stream is not None:
         b["stream"] = stream
     return b
 
 
-TOOL_USE_ONLY = [{"type": "tool_use", "id": "toolu_01Gb", "name": "Bash",
-                  "input": {"command": "echo x >> journal.md"}, "cache_control": CC}]
-THINKING_ONLY = [{"type": "thinking", "thinking": "nothing to say", "signature": "sig"}]
-TOOL_RESULT = {"tool_use_id": "toolu_01Gb", "type": "tool_result",
-               "content": "(Bash completed with no output)", "is_error": False}
-NUDGE_BLOCK = {"type": "text", "text": NUDGE, "cache_control": CC}
+def with_cc(msg):
+    c = msg["content"]
+    if isinstance(c, str):
+        return {**msg, "content": [{"type": "text", "text": c, "cache_control": CC}]}
+    return {**msg, "content": c[:-1] + [{**c[-1], "cache_control": CC}]}
 
-TOOL_TAIL = body(TOOL_USE_ONLY, [TOOL_RESULT, NUDGE_BLOCK])
-BARE_STR = body(THINKING_ONLY, NUDGE)
+
+PRIOR_TOOL = req(HIST + [{"role": "assistant", "content": [TOOL_USE]},
+                         {"role": "user", "content": [TOOL_RESULT]}])
+NUDGE_TOOL = req(HIST + [{"role": "assistant", "content": [TOOL_USE]},
+                         {"role": "user", "content": [TOOL_RESULT, NUDGE_BLOCK]}])
+PRIOR_DM = req(HIST + [{"role": "user", "content": DM}])
+NUDGE_DM = req(HIST + [{"role": "user", "content": [{"type": "text", "text": DM + "\n"}, NUDGE_BLOCK]}])
+PRIOR_TXT_TOOL = req(HIST + [{"role": "assistant", "content": [
+                                 {"type": "text", "text": "Both tickets are still open."}, TOOL_USE]},
+                             {"role": "user", "content": [TOOL_RESULT]},
+                             {"role": "system", "content": "First privately list what you need next."}])
+NUDGE_TXT_TOOL = req(HIST + [{"role": "assistant", "content": [
+                                 {"type": "text", "text": "Both tickets are still open."},
+                                 {**TOOL_USE, "cache_control": CC}]},
+                             {"role": "user", "content": [TOOL_RESULT, NUDGE_BLOCK]}])
+
+
+def decide(prior, cand, sid=SID, routed=True):
+    t._NUDGE_PRIOR.clear()
+    if prior is not None:
+        t._nudge_note_forwarded(t._nudge_pre(prior, PATH, routed), SID)
+    return t._nudge_swallow_decision(t._nudge_pre(cand, PATH, routed), sid)
+
 
 print("[match]")
-check("tool_result+nudge after tool_use-only assistant: swallowed",
-      t._nudge_swallow_decision(TOOL_TAIL, PATH, True) == {"tail": "tool_result"})
-check("bare nudge string after thinking-only assistant: swallowed",
-      t._nudge_swallow_decision(BARE_STR, PATH, True) == {"tail": "bare"})
-check("bare nudge block after thinking-only assistant: swallowed",
-      t._nudge_swallow_decision(body(THINKING_ONLY, [NUDGE_BLOCK]), PATH, True) == {"tail": "bare"})
-check("thinking stripped to an empty assistant list: swallowed",
-      t._nudge_swallow_decision(body([], [NUDGE_BLOCK]), PATH, True) == {"tail": "bare"})
-check("redacted_thinking + empty text + tool_use assistant: swallowed",
-      t._nudge_swallow_decision(body([{"type": "redacted_thinking", "data": "x"},
-                                      {"type": "text", "text": "  \n"}] + TOOL_USE_ONLY,
-                                     [TOOL_RESULT, NUDGE_BLOCK]), PATH, True) == {"tail": "tool_result"})
+check("tool_result tail after the prior main-line request: swallowed",
+      decide(PRIOR_TOOL, NUDGE_TOOL) == {"tail": "tool_result"})
+check("bundled [agent:from] text + NUDGE equal to the prior last message: swallowed",
+      decide(PRIOR_DM, NUDGE_DM) == {"tail": "bundled"})
+check("text+tool_use assistant, prior had a trailing system message: swallowed",
+      decide(PRIOR_TXT_TOOL, NUDGE_TXT_TOOL) == {"tail": "tool_result"})
+check("bare nudge string after the prior request: swallowed",
+      decide(PRIOR_DM, req(HIST + [{"role": "user", "content": DM},
+                                   {"role": "user", "content": NUDGE}])) == {"tail": "bare"})
+check("cache_control moved and string content vs text block: still equal",
+      decide(req(HIST[:1] + [with_cc(HIST[1])] + [{"role": "user", "content": DM}]),
+             NUDGE_DM) == {"tail": "bundled"})
 
 print("[forward]")
-check("real input text before the nudge: forwarded",
-      t._nudge_swallow_decision(body(THINKING_ONLY, [
-          {"type": "text", "text": "[agent:from clodex] ticket t1434 landed"}, NUDGE_BLOCK]),
-          PATH, True) is None)
-check("system-reminder before the nudge: forwarded",
-      t._nudge_swallow_decision(body(TOOL_USE_ONLY, [
-          TOOL_RESULT, {"type": "text", "text": "<system-reminder>\nfile changed\n</system-reminder>"},
-          NUDGE_BLOCK]), PATH, True) is None)
-check("image before the nudge: forwarded",
-      t._nudge_swallow_decision(body(THINKING_ONLY, [
-          {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "AA=="}},
-          NUDGE_BLOCK]), PATH, True) is None)
-check("previous assistant has non-empty text: forwarded",
-      t._nudge_swallow_decision(body([{"type": "text", "text": "Both tickets are open."}] + TOOL_USE_ONLY,
-                                     [TOOL_RESULT, NUDGE_BLOCK]), PATH, True) is None)
-check("previous assistant string content non-empty: forwarded",
-      t._nudge_swallow_decision(body("hello", NUDGE), PATH, True) is None)
+check("no previous request: forwarded", decide(None, NUDGE_TOOL) is None)
+check("previous request is another session's: forwarded",
+      decide(PRIOR_TOOL, NUDGE_TOOL, sid="other-session") is None)
+check("candidate differs in history: forwarded",
+      decide(PRIOR_TOOL, req([{"role": "user", "content": [{"type": "text", "text": "do another thing"}]}]
+                             + NUDGE_TOOL["messages"][1:])) is None)
+check("candidate differs in the tool_result: forwarded",
+      decide(PRIOR_TOOL, req(HIST + [{"role": "assistant", "content": [TOOL_USE]},
+                                     {"role": "user", "content": [{**TOOL_RESULT, "content": "changed"},
+                                                                  NUDGE_BLOCK]}])) is None)
+check("bundled text differs from the prior last message: forwarded",
+      decide(PRIOR_DM, req(HIST + [{"role": "user", "content": [
+          {"type": "text", "text": DM + " and more\n"}, NUDGE_BLOCK]}])) is None)
+check("bundled text without the CLI's newline join: forwarded",
+      decide(PRIOR_DM, req(HIST + [{"role": "user", "content": [
+          {"type": "text", "text": DM}, NUDGE_BLOCK]}])) is None)
+check("extra system-reminder block before the nudge: forwarded",
+      decide(PRIOR_TOOL, req(HIST + [{"role": "assistant", "content": [TOOL_USE]},
+                                     {"role": "user", "content": [
+                                         TOOL_RESULT,
+                                         {"type": "text", "text": "<system-reminder>\nx\n</system-reminder>\n"},
+                                         NUDGE_BLOCK]}])) is None)
+typed = req(PRIOR_DM["messages"] + [{"role": "assistant", "content": [{"type": "text", "text": "Noted."}]},
+                                    {"role": "user", "content": NUDGE}])
+check("user types the literal NUDGE after an assistant reply with text: forwarded",
+      decide(PRIOR_DM, typed) is None)
+check("system message new in the nudge request before a bare nudge: forwarded",
+      decide(PRIOR_DM, req(PRIOR_DM["messages"] + [{"role": "system", "content": "new"},
+                                                   {"role": "user", "content": NUDGE}])) is None)
 check("nudge with a suffix in the same block: forwarded",
-      t._nudge_swallow_decision(body(THINKING_ONLY, [{"type": "text", "text": NUDGE + " also: hi"}]),
-                                PATH, True) is None)
+      decide(PRIOR_TOOL, req(HIST + [{"role": "assistant", "content": [TOOL_USE]},
+                                     {"role": "user", "content": [
+                                         TOOL_RESULT, {"type": "text", "text": NUDGE + " also: hi"}]}])) is None)
 check("nudge with a prefix in the same block: forwarded",
-      t._nudge_swallow_decision(body(THINKING_ONLY, [{"type": "text", "text": "hi\n" + NUDGE}]),
-                                PATH, True) is None)
-check("nudge string with a suffix: forwarded",
-      t._nudge_swallow_decision(body(THINKING_ONLY, NUDGE + "!"), PATH, True) is None)
-check("nudge not last block: forwarded",
-      t._nudge_swallow_decision(body(TOOL_USE_ONLY, [NUDGE_BLOCK, TOOL_RESULT]), PATH, True) is None)
-check("last message not user: forwarded",
-      t._nudge_swallow_decision({"stream": True, "messages": [
-          {"role": "user", "content": NUDGE}, {"role": "assistant", "content": []}]},
-          PATH, True) is None)
+      decide(PRIOR_TOOL, req(HIST + [{"role": "assistant", "content": [TOOL_USE]},
+                                     {"role": "user", "content": [
+                                         TOOL_RESULT, {"type": "text", "text": "hi\n" + NUDGE}]}])) is None)
 check("count_tokens path: forwarded",
-      t._nudge_swallow_decision(TOOL_TAIL, "/v1/messages/count_tokens", True) is None)
-check("non-stream request: forwarded (CLI rejects an empty non-stream reply)",
-      t._nudge_swallow_decision(body(THINKING_ONLY, NUDGE, stream=False), PATH, True) is None
-      and t._nudge_swallow_decision(body(THINKING_ONLY, NUDGE, stream=None), PATH, True) is None)
+      t._nudge_pre(NUDGE_TOOL, "/v1/messages/count_tokens", True) is None)
+check("non-stream request: forwarded (the CLI rejects an empty non-stream reply)",
+      decide(PRIOR_TOOL, {**NUDGE_TOOL, "stream": False}) is None
+      and decide(PRIOR_TOOL, {k: v for k, v in NUDGE_TOOL.items() if k != "stream"}) is None)
 
 print("[flag]")
 check("default mode is routed", t.SWALLOW_EMPTY_NUDGE == "routed", t.SWALLOW_EMPTY_NUDGE)
-check("routed + unrouted request: forwarded",
-      t._nudge_swallow_decision(TOOL_TAIL, PATH, False) is None)
+check("routed + unrouted request: forwarded", decide(PRIOR_TOOL, NUDGE_TOOL, routed=False) is None)
 t.SWALLOW_EMPTY_NUDGE = "off"
-check("flag off: forwarded", t._nudge_swallow_decision(TOOL_TAIL, PATH, True) is None)
+check("flag off: forwarded", decide(PRIOR_TOOL, NUDGE_TOOL) is None)
 t.SWALLOW_EMPTY_NUDGE = "all"
 check("all + unrouted request: swallowed",
-      t._nudge_swallow_decision(TOOL_TAIL, PATH, False) == {"tail": "tool_result"})
+      decide(PRIOR_TOOL, NUDGE_TOOL, routed=False) == {"tail": "tool_result"})
 t.SWALLOW_EMPTY_NUDGE = "routed"
 t.PASSTHROUGH = True
-check("PASSTHROUGH: forwarded", t._nudge_swallow_decision(TOOL_TAIL, PATH, True) is None)
+check("PASSTHROUGH: forwarded", decide(PRIOR_TOOL, NUDGE_TOOL) is None)
 t.PASSTHROUGH = False
+t._NUDGE_PRIOR.clear()
 
 
 def parse_sse(blob):
@@ -209,10 +244,22 @@ check("non-stream JSON is an empty end_turn assistant message",
 print("[server]")
 c = TestClient(lp.app)
 hdrs = {"content-type": "application/json", "authorization": "Bearer test"}
-STUB_SEEN.clear()
-r = c.post("/agent/seat-a/anthropic/v1/messages?beta=true",
-           content=json.dumps(TOOL_TAIL).encode(), headers=hdrs)
-writer_mod._WRITE_Q.join()
+ROUTE = "/agent/seat-a/anthropic/v1/messages?beta=true"
+
+
+def post(path, b, h=hdrs):
+    STUB_SEEN.clear()
+    r = c.post(path, content=json.dumps(b).encode(), headers=h)
+    writer_mod._WRITE_Q.join()
+    return r
+
+
+r = post(ROUTE, NUDGE_TOOL)
+check("routed nudge with no previous request: forwarded upstream", len(STUB_SEEN) == 1, len(STUB_SEEN))
+
+post(ROUTE, PRIOR_TOOL)
+stash = t._NUDGE_PRIOR.get(SID)
+r = post(ROUTE, NUDGE_TOOL)
 check("routed nudge: 200 event-stream", r.status_code == 200
       and r.headers.get("content-type", "").startswith("text/event-stream"), r.status_code)
 _, smsg = parse_sse(r.content)
@@ -220,8 +267,8 @@ check("routed nudge: response is empty end_turn",
       smsg and smsg["content"] == [] and smsg["stop_reason"] == "end_turn"
       and smsg["id"].startswith("msg_nudgeswallow_"), smsg)
 check("routed nudge: upstream NOT called", STUB_SEEN == [], len(STUB_SEEN))
-receipts = [p for p in writer_mod.Path(LOG_DIR).rglob("*.response.json")]
-rec = [json.loads(p.read_text()) for p in receipts]
+check("swallowed request does not update the prior state", t._NUDGE_PRIOR.get(SID) == stash)
+rec = [json.loads(p.read_text()) for p in writer_mod.Path(LOG_DIR).rglob("*.response.json")]
 rec = [x for x in rec if "nudge_swallowed" in x]
 check("receipt carries nudge_swallowed {upstream_called:false, id, tail}",
       len(rec) == 1 and rec[0]["nudge_swallowed"] == {
@@ -237,18 +284,24 @@ ident = c.get("/_identity").json()
 check("/_identity capabilities.swallow_empty_nudge", ident["capabilities"].get("swallow_empty_nudge") == "routed",
       ident["capabilities"].get("swallow_empty_nudge"))
 
-STUB_SEEN.clear()
-r = c.post("/v1/messages?beta=true", content=json.dumps(TOOL_TAIL).encode(), headers=hdrs)
-writer_mod._WRITE_Q.join()
+post("/v1/messages?beta=true", PRIOR_TOOL)
+r = post("/v1/messages?beta=true", NUDGE_TOOL)
 _, fmsg = parse_sse(r.content)
 check("unrouted nudge under routed: forwarded upstream",
       len(STUB_SEEN) == 1 and fmsg and fmsg["id"] == "msg_up", (len(STUB_SEEN), fmsg))
 
-STUB_SEEN.clear()
-real = body(THINKING_ONLY, [{"type": "text", "text": "[agent:from clodex] hi"}, NUDGE_BLOCK])
-r = c.post("/agent/seat-a/anthropic/v1/messages?beta=true", content=json.dumps(real).encode(), headers=hdrs)
-writer_mod._WRITE_Q.join()
-check("routed nudge bundled with real input: forwarded upstream", len(STUB_SEEN) == 1, len(STUB_SEEN))
+SUB_SID = "5e55a0a1-0000-4000-8000-00000000beef"
+SUB_META = {"user_id": json.dumps({"device_id": "dev", "account_uuid": "acct", "session_id": SUB_SID})}
+sub_prior = {**req(PRIOR_TOOL["messages"], system="You are an agent for Claude Code."), "metadata": SUB_META}
+sub_nudge = {**req(NUDGE_TOOL["messages"], system="You are an agent for Claude Code."), "metadata": SUB_META}
+post(ROUTE, sub_prior)
+check("subagent-line request is not stashed as prior", SUB_SID not in t._NUDGE_PRIOR)
+post(ROUTE, sub_nudge)
+check("nudge after a subagent-line previous request: forwarded upstream", len(STUB_SEEN) == 1, len(STUB_SEEN))
+
+post(ROUTE, PRIOR_DM)
+post(ROUTE, typed)
+check("typed literal NUDGE after a text reply: forwarded upstream", len(STUB_SEEN) == 1, len(STUB_SEEN))
 check("counter unchanged by forwarded requests",
       c.get("/_status").json()["proxy"].get("nudge_swallowed") == {"seat-a": 1})
 

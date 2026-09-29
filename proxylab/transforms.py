@@ -3653,56 +3653,81 @@ SWALLOW_EMPTY_NUDGE = ("routed" if _swallow_nudge_env in ("1", "yes", "on", "tru
 NUDGE_TEXT = ("[Your previous response had no visible output. Please continue "
               "and produce a user-visible response.]")
 _NUDGE_SWALLOWED = collections.Counter()
-_NUDGE_PREV_ALLOWED = ("thinking", "redacted_thinking", "tool_use", "text")
+_NUDGE_PRIOR = collections.OrderedDict()
+_NUDGE_PRIOR_MAX = 2000
 
 
-def _nudge_swallow_decision(obj, path, routed):
+def _nudge_digest(msgs, drop_trailing_system=False):
+    msgs = list(msgs)
+    while (drop_trailing_system and msgs and isinstance(msgs[-1], dict)
+           and msgs[-1].get("role") == "system"):
+        msgs.pop()
+    h = hashlib.blake2b(digest_size=20)
+    for m in msgs:
+        if isinstance(m, dict) and isinstance(m.get("content"), str):
+            m = {**m, "content": [{"type": "text", "text": m["content"]}]}
+        h.update(b"\x1e")
+        h.update(warmth_mod._canon_message(m))
+    return h.hexdigest()
+
+
+def _nudge_candidate(msgs):
+    last = msgs[-1] if msgs else None
+    if not isinstance(last, dict) or last.get("role") != "user":
+        return None
+    c = last.get("content")
+    if isinstance(c, str):
+        return ("bare", msgs[:-1]) if c.strip() == NUDGE_TEXT else None
+    if not (isinstance(c, list) and c and isinstance(c[-1], dict)
+            and c[-1].get("type") == "text" and isinstance(c[-1].get("text"), str)
+            and c[-1]["text"].strip() == NUDGE_TEXT):
+        return None
+    rest = c[:-1]
+    if not rest:
+        return "bare", msgs[:-1]
+    lb = rest[-1]
+    if isinstance(lb, dict) and lb.get("type") == "text":
+        if not (isinstance(lb.get("text"), str) and lb["text"].endswith("\n")):
+            return None
+        rest = rest[:-1] + [{**lb, "text": lb["text"][:-1]}]
+    tail = ("tool_result" if all(isinstance(b, dict) and b.get("type") == "tool_result"
+                                 for b in rest) else "bundled")
+    return tail, msgs[:-1] + [{**last, "content": rest}]
+
+
+def _nudge_pre(obj, path, routed):
     mode = SWALLOW_EMPTY_NUDGE
     if PASSTHROUGH or mode not in ("routed", "all") or (mode == "routed" and not routed):
         return None
     if not isinstance(obj, dict) or not (path or "").split("?")[0].endswith("/v1/messages"):
         return None
-    if obj.get("stream") is not True:
-        return None
     msgs = obj.get("messages")
-    if not isinstance(msgs, list) or len(msgs) < 2:
+    if not isinstance(msgs, list) or not msgs:
         return None
-    last, prev = msgs[-1], msgs[-2]
-    if not isinstance(last, dict) or last.get("role") != "user":
+    pre = {"digest": _nudge_digest(msgs, drop_trailing_system=True)}
+    cand = _nudge_candidate(msgs) if obj.get("stream") is True else None
+    if cand:
+        pre["tail"] = cand[0]
+        pre["candidate"] = _nudge_digest(cand[1])
+    return pre
+
+
+def _nudge_swallow_decision(pre, session_id):
+    if not (pre and session_id and pre.get("candidate")):
         return None
-    if not isinstance(prev, dict) or prev.get("role") != "assistant":
+    prior = _NUDGE_PRIOR.get(session_id)
+    if prior is None or prior != pre["candidate"]:
         return None
-    content = last.get("content")
-    if isinstance(content, str):
-        if content.strip() != NUDGE_TEXT:
-            return None
-        tail = "bare"
-    elif isinstance(content, list) and content:
-        nudge = content[-1]
-        if not (isinstance(nudge, dict) and nudge.get("type") == "text"
-                and isinstance(nudge.get("text"), str)
-                and nudge["text"].strip() == NUDGE_TEXT):
-            return None
-        rest = content[:-1]
-        if any(not isinstance(b, dict) or b.get("type") != "tool_result" for b in rest):
-            return None
-        tail = "tool_result" if rest else "bare"
-    else:
-        return None
-    pc = prev.get("content")
-    if isinstance(pc, str):
-        if pc.strip():
-            return None
-    elif isinstance(pc, list):
-        for b in pc:
-            if not isinstance(b, dict) or b.get("type") not in _NUDGE_PREV_ALLOWED:
-                return None
-            if b.get("type") == "text" and (not isinstance(b.get("text"), str)
-                                           or b["text"].strip()):
-                return None
-    else:
-        return None
-    return {"tail": tail}
+    return {"tail": pre["tail"]}
+
+
+def _nudge_note_forwarded(pre, session_id):
+    if not (pre and session_id):
+        return
+    _NUDGE_PRIOR[session_id] = pre["digest"]
+    _NUDGE_PRIOR.move_to_end(session_id)
+    while len(_NUDGE_PRIOR) > _NUDGE_PRIOR_MAX:
+        _NUDGE_PRIOR.popitem(last=False)
 
 
 def _synth_empty_end_turn_message(model, msg_id):
