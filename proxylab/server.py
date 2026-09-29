@@ -1979,6 +1979,25 @@ async def handler(request: Request) -> Response:
         return StreamingResponse(iter([blob]), status_code=200,
                                  media_type="text/event-stream")
 
+    nudge = transforms_mod._nudge_swallow_decision(obj, upstream_path, m is not None)
+    if nudge:
+        msg_id = f"msg_nudgeswallow_{n:06d}"
+        blob = transforms_mod._synth_empty_end_turn_sse(model, msg_id)
+        transforms_mod._NUDGE_SWALLOWED[agent] += 1
+        writer_mod._enqueue_bytes(out_dir / f"{stem}.response.sse", blob)
+        writer_mod._enqueue_json(out_dir / f"{stem}.response.json",
+            {"seq": n, "agent": agent, "role": role, "model": model,
+             "session_id": session_id, "endpoint": "messages",
+             "status_code": 200, "billing": None, "usage": {}, "meta": {},
+             "nudge_swallowed": {"upstream_called": False,
+                                 "synthetic_message_id": msg_id,
+                                 "tail": nudge["tail"]}})
+        print(f"[nudge-swallow] #{n} {agent}/{role} answered the CLI's "
+              f"no-visible-output nudge with an empty end_turn "
+              f"(tail={nudge['tail']}); upstream skipped, 0 tokens", flush=True)
+        return StreamingResponse(iter([blob]), status_code=200,
+                                 media_type="text/event-stream")
+
     # ---- forward upstream; tee the response stream to a .sse file ----
     fwd_headers = {k: v for k, v in request.headers.items() if k.lower() not in core_mod._HOP}
     fwd_headers["accept-encoding"] = "identity"  # force uncompressed so we can read the SSE

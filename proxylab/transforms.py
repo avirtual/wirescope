@@ -3645,6 +3645,88 @@ def _synth_end_turn_sse(model, ack, msg_id):
     ]).encode("utf-8")
 
 
+_swallow_nudge_env = os.environ.get("SWALLOW_EMPTY_NUDGE", "routed").strip().lower()
+SWALLOW_EMPTY_NUDGE = ("routed" if _swallow_nudge_env in ("1", "yes", "on", "true")
+                       else _swallow_nudge_env if _swallow_nudge_env in ("routed", "all")
+                       else "off")
+# Claude Code 2.1.284 `query_thinking_only_response` nudge text (CLI constant yUt).
+NUDGE_TEXT = ("[Your previous response had no visible output. Please continue "
+              "and produce a user-visible response.]")
+_NUDGE_SWALLOWED = collections.Counter()
+_NUDGE_PREV_ALLOWED = ("thinking", "redacted_thinking", "tool_use", "text")
+
+
+def _nudge_swallow_decision(obj, path, routed):
+    mode = SWALLOW_EMPTY_NUDGE
+    if PASSTHROUGH or mode not in ("routed", "all") or (mode == "routed" and not routed):
+        return None
+    if not isinstance(obj, dict) or not (path or "").split("?")[0].endswith("/v1/messages"):
+        return None
+    if obj.get("stream") is not True:
+        return None
+    msgs = obj.get("messages")
+    if not isinstance(msgs, list) or len(msgs) < 2:
+        return None
+    last, prev = msgs[-1], msgs[-2]
+    if not isinstance(last, dict) or last.get("role") != "user":
+        return None
+    if not isinstance(prev, dict) or prev.get("role") != "assistant":
+        return None
+    content = last.get("content")
+    if isinstance(content, str):
+        if content.strip() != NUDGE_TEXT:
+            return None
+        tail = "bare"
+    elif isinstance(content, list) and content:
+        nudge = content[-1]
+        if not (isinstance(nudge, dict) and nudge.get("type") == "text"
+                and isinstance(nudge.get("text"), str)
+                and nudge["text"].strip() == NUDGE_TEXT):
+            return None
+        rest = content[:-1]
+        if any(not isinstance(b, dict) or b.get("type") != "tool_result" for b in rest):
+            return None
+        tail = "tool_result" if rest else "bare"
+    else:
+        return None
+    pc = prev.get("content")
+    if isinstance(pc, str):
+        if pc.strip():
+            return None
+    elif isinstance(pc, list):
+        for b in pc:
+            if not isinstance(b, dict) or b.get("type") not in _NUDGE_PREV_ALLOWED:
+                return None
+            if b.get("type") == "text" and (not isinstance(b.get("text"), str)
+                                           or b["text"].strip()):
+                return None
+    else:
+        return None
+    return {"tail": tail}
+
+
+def _synth_empty_end_turn_message(model, msg_id):
+    return {"id": msg_id, "type": "message", "role": "assistant",
+            "model": model or "claude", "content": [], "stop_reason": "end_turn",
+            "stop_sequence": None,
+            "usage": {"input_tokens": 0, "output_tokens": 0,
+                      "cache_read_input_tokens": 0,
+                      "cache_creation_input_tokens": 0}}
+
+
+def _synth_empty_end_turn_sse(model, msg_id):
+    def ev(name, data):
+        return f"event: {name}\ndata: {json.dumps(data)}\n\n"
+    start = {**_synth_empty_end_turn_message(model, msg_id), "stop_reason": None}
+    return "".join([
+        ev("message_start", {"type": "message_start", "message": start}),
+        ev("message_delta", {"type": "message_delta",
+            "delta": {"stop_reason": "end_turn", "stop_sequence": None},
+            "usage": {"output_tokens": 0}}),
+        ev("message_stop", {"type": "message_stop"}),
+    ]).encode("utf-8")
+
+
 def _relay_capture_and_strip(blob: bytes) -> bytes:
     """RELAY edit-turn handler. If this response carries exactly one terminal
     tool_use plus a text block containing the sentinel, STASH the cleaned prose
