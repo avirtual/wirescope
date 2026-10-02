@@ -1003,13 +1003,14 @@ async def handler(request: Request) -> Response:
         disk_resp = disk_usage = None
         if entry is None and recon is None:
             entry, disk_resp, disk_usage = views_mod._load_last_request_disk(sess)
+        overview = await run_in_threadpool(views_mod._session_overview, sess)
         return Response(views_mod._render_session_html(
                             sess, recon or entry,
                             status_mod._status_snapshot(session=sess),
                             resp=None if recon else (meta_mod._LAST_RESPONSE.get(sess)
                                                      or disk_resp),
                             usage=meta_mod._LAST_USAGE.get(sess) or disk_usage,
-                            overview=views_mod._session_overview(sess)),
+                            overview=overview),
                         media_type="text/html; charset=utf-8")
 
     # ---- warmth read endpoint (local consumers: statusline / hook / pinger) ---

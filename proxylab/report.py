@@ -1606,7 +1606,7 @@ def _bust_body(p):
     return p["body"] or None
 
 
-def bust_series(session, detail=True, scan=None):
+def bust_series(session, detail=True, scan=None, loci=True):
     """Per-transition cache-divergence forensics for a session's MAIN line, in
     chronological order. For each adjacent request pair it reports WHERE the
     prefix first diverged (the locus) and HOW MUCH the receipt then re-wrote (the
@@ -1653,13 +1653,13 @@ def bust_series(session, detail=True, scan=None):
         # Bodies are loaded HERE and nowhere else — only a bust computes a locus, so
         # only a bust pays for the parse (~100 of 7,132 transitions on the profiled
         # session). Everything above came from receipts + sidecar reads.
-        b = _bust_body(p) if bust else None
-        a = _bust_body(prev) if bust else None
+        b = _bust_body(p) if bust and loci else None
+        a = _bust_body(prev) if bust and loci else None
         # survived-prefix depth from the receipt (bill's own locus)
         surv = _survived_prefix(cr, _prefix_marks(b)) if (bust and b) else None
         survived_prefix = ({"boundary": surv[0], "est_tokens": surv[1]}
                            if surv else ({"boundary": "none", "est_tokens": 0}
-                                         if bust else None))
+                                         if bust and loci else None))
         # structural N-1 diff (what byte first changed vs the previous turn)
         loc = _first_divergence(a, b) if (bust and isinstance(a, dict) and b) else None
         # A STATIC-PREFIX bust changed the cached PREAMBLE (tools / system / the

@@ -146,6 +146,52 @@ def test_rows_sum_to_the_session_total():
     ck("the summary states the session total", "$12.00 total" in html, True)
 
 
+def test_rows_sum_to_the_total_when_naive_rounding_drifts():
+    cap = Capture("11111111-0000-0000-0000-000000000007")
+    cap.req(7000.0, 1.004)
+    cap.req(7001.0, 1.004, role="general-purpose", agent_id="f7f7f7f7f7f7f7f7f")
+    cap.req(7002.0, 1.004, sidecall="classifier")
+    _, html = page(cap.sid)
+    rs = rows(html)
+    if not pre("the subagent panel rendered", rs is not None):
+        return
+    body = [r for r in rs if r["cls"] != "total"]
+    total = next(r for r in rs if r["cls"] == "total")
+    if not pre("naive per-row rounding would drift here",
+               round(sum(round(1.004, 2) for _ in body), 2) != round(3 * 1.004, 2)):
+        return
+    ck("the total is the true total to the cent", total["usd"], 3.01)
+    ck("the column adds up to it exactly", round(sum(r["usd"] for r in body), 2), total["usd"])
+    ck("the leftover cent lands on one row only", sorted(r["usd"] for r in body),
+       [1.0, 1.0, 1.01])
+
+
+def test_named_spawn_keeps_its_name_when_cold():
+    cap = Capture("11111111-0000-0000-0000-000000000008")
+    cap.req(8000.0, 0.5)
+    cap.req(8001.0, 0.5, role="general-purpose", agent_id="scout@session-8")
+    _, html = page(cap.sid)
+    rs = rows(html) or []
+    ck("the row is labelled by the name in its agent id",
+       [r["name"] for r in rs if r["cls"] == "subrow"], ["scout"])
+
+
+def test_many_subagents_fold_the_panel():
+    few = Capture("11111111-0000-0000-0000-000000000009")
+    many = Capture("11111111-0000-0000-0000-00000000000a")
+    for cap, n in ((few, lp.views.ADMIN_SUB_MAX_SHOWN), (many, lp.views.ADMIN_SUB_MAX_SHOWN + 1)):
+        cap.req(9000.0, 0.5)
+        for k in range(n):
+            cap.req(9001.0 + k, 0.5, role="general-purpose", agent_id=f"{k:017x}")
+    _, h_few = page(few.sid)
+    _, h_many = page(many.sid)
+    ck("up to the cap the panel opens", '<details class="lines" open>' in h_few, True)
+    ck("past it the panel folds", '<details class="lines">' in h_many, True)
+    ck("folded, it still lists every subagent",
+       len([r for r in rows(h_many) or [] if r["cls"] == "subrow"]),
+       lp.views.ADMIN_SUB_MAX_SHOWN + 1)
+
+
 def test_sub_link_loads_a_body_on_a_cold_session():
     cap = two_sub_session("11111111-0000-0000-0000-000000000006")
     _, html = page(cap.sid)
@@ -202,14 +248,36 @@ def test_n_busts_counted_and_linked_to_the_first():
     ck("and its bar counts the same busts", "<b class=\"warn\">2</b> busts" in r.text, True)
 
 
+def test_count_without_loci_reads_no_bodies():
+    from proxylab import report as report_mod
+    cap = Capture("11111111-0000-0000-0000-00000000000b")
+    cap.req(6000.0, 0.5, read=50_000, n_msgs=4)
+    cap.req(6010.0, 0.5, read=1_000, write=80_000, n_msgs=6)
+    cap.req(6020.0, 0.5, read=81_000, n_msgs=8)
+    cap.req(6030.0, 0.5, read=2_000, write=90_000, n_msgs=10)
+    full = report_mod.bust_series(cap.sid, detail=False)
+    scan = report_mod._bust_scan(cap.sid)
+    lean = report_mod.bust_series(cap.sid, detail=False, scan=scan, loci=False)
+    if not pre("the fixture has busts", full["n_busts"] == 2):
+        return
+    ck("same bust count", lean["n_busts"], full["n_busts"])
+    ck("same bust stems", [t["stem"] for t in lean["busts"]],
+       [t["stem"] for t in full["busts"]])
+    ck("no body was parsed", [p["body"] for p in scan], [None] * len(scan))
+
+
 def main():
     try:
         for fn in (test_one_row_per_subagent_with_its_cost,
                    test_rows_sum_to_the_session_total,
+                   test_rows_sum_to_the_total_when_naive_rounding_drifts,
+                   test_named_spawn_keeps_its_name_when_cold,
+                   test_many_subagents_fold_the_panel,
                    test_sub_link_loads_a_body_on_a_cold_session,
                    test_no_subagents_renders_no_panel,
                    test_zero_busts_renders_zero,
-                   test_n_busts_counted_and_linked_to_the_first):
+                   test_n_busts_counted_and_linked_to_the_first,
+                   test_count_without_loci_reads_no_bodies):
             print(f"\n{fn.__name__}:")
             fn()
     finally:

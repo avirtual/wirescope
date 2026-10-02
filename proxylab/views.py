@@ -1,5 +1,6 @@
 import html
 import json
+import math
 import os
 import re
 import time
@@ -708,10 +709,20 @@ def _bust_turn_indices(turns, busts):
 def _session_overview(session_id):
     from proxylab import report as report_mod
     scan = report_mod._bust_scan(session_id)
-    series = report_mod.bust_series(session_id, detail=False, scan=scan)
+    series = report_mod.bust_series(session_id, detail=False, scan=scan, loci=False)
     turns = _main_line_turns(session_id, scan=scan)
     return {"split": report_mod.line_split(scan), "n_busts": len(series["busts"]),
             "bust_turns": _bust_turn_indices(turns, series["busts"])}
+
+
+def _cents_summing_to(amounts, total):
+    want = round(total * 100)
+    raw = [a * 100 for a in amounts]
+    cents = [math.floor(r) for r in raw]
+    order = sorted(range(len(raw)), key=lambda j: cents[j] - raw[j])
+    for j in order[:max(0, want - sum(cents))]:
+        cents[j] += 1
+    return cents, want
 
 
 def _session_lines_html(sid, split, live_subs):
@@ -720,30 +731,32 @@ def _session_lines_html(sid, split, live_subs):
     if not subs:
         return ""
     live = {sa.get("key"): sa for sa in live_subs or []}
-
-    def _row(name, aid, model, req, usd, cls=""):
-        return (f'<tr class="{cls}"><td>{name}</td><td class="dim">{aid}</td>'
-                f'<td>{e(writer_mod._short_model(model))}</td><td>{req}</td>'
-                f'<td>${usd:.2f}</td></tr>')
     main = next(ln for ln in split["lines"] if ln["key"] == "main")
-    rows = [_row("<b>main</b>", "", main["model"], main["requests"], main["est_usd"])]
+    specs = [("<b>main</b>", "", main["model"], main["requests"], main["est_usd"], "")]
     for ln in subs:
-        lbl = (live.get(ln["key"]) or {}).get("display_name") or ln["role"] or ln["key"]
         aid = ln["agent_id"] or ""
-        rows.append(_row(f'&#8627; <a href="/_session?session={e(sid)}&amp;sub='
-                         f'{e(ln["key"])}">{e(lbl)}</a>',
-                         f'#{e(aid[:8])}' if aid else "", ln["model"],
-                         ln["requests"], ln["est_usd"], "subrow"))
+        lbl = ((live.get(ln["key"]) or {}).get("display_name")
+               or meta_mod._agent_id_label(aid) or ln["role"] or ln["key"])
+        specs.append((f'&#8627; <a href="/_session?session={e(sid)}&amp;sub='
+                      f'{e(ln["key"])}">{e(lbl)}</a>',
+                      f'#{e(aid[:8])}' if aid else "", ln["model"],
+                      ln["requests"], ln["est_usd"], "subrow"))
     for kind in ("classifier", "keepwarm"):
         b = split[kind]
         if b["requests"]:
-            rows.append(_row(f'<span class="dim">{kind}</span>', "", b["model"],
-                             b["requests"], b["est_usd"], kind))
+            specs.append((f'<span class="dim">{kind}</span>', "", b["model"],
+                          b["requests"], b["est_usd"], kind))
+    cents, total_c = _cents_summing_to([sp[4] for sp in specs], split["est_usd"])
+    rows = [f'<tr class="{cls}"><td>{name}</td><td class="dim">{aid}</td>'
+            f'<td>{e(writer_mod._short_model(model))}</td><td>{req}</td>'
+            f'<td>${c // 100}.{c % 100:02d}</td></tr>'
+            for (name, aid, model, req, _, cls), c in zip(specs, cents)]
+    total = f'${total_c // 100}.{total_c % 100:02d}'
     rows.append(f'<tr class="total"><td><b>total</b></td><td></td><td></td>'
-                f'<td><b>{split["requests"]}</b></td>'
-                f'<td><b>${split["est_usd"]:.2f}</b></td></tr>')
-    return (f'<details class="lines" open><summary>{len(subs)} subagent'
-            f'{"s" if len(subs) != 1 else ""} · ${split["est_usd"]:.2f} total '
+                f'<td><b>{split["requests"]}</b></td><td><b>{total}</b></td></tr>')
+    opened = " open" if len(subs) <= ADMIN_SUB_MAX_SHOWN else ""
+    return (f'<details class="lines"{opened}><summary>{len(subs)} subagent'
+            f'{"s" if len(subs) != 1 else ""} · {total} total '
             f'<span class="dim">(from disk capture)</span></summary>'
             '<table class="lines"><tr><th>line</th><th>agent</th><th>model</th>'
             '<th>req</th><th>est</th></tr>' + "".join(rows) + '</table></details>')
