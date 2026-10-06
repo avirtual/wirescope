@@ -191,6 +191,50 @@ check("non-stream request: forwarded (the CLI rejects an empty non-stream reply)
       decide(PRIOR_TOOL, {**NUDGE_TOOL, "stream": False}) is None
       and decide(PRIOR_TOOL, {k: v for k, v in NUDGE_TOOL.items() if k != "stream"}) is None)
 
+print("[trailing system]")
+FIX = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "nudge")
+
+
+def fixture(name):
+    with open(os.path.join(FIX, name + ".request.json")) as fh:
+        return json.load(fh)
+
+
+SS_PRIOR, SS_NUDGE = fixture("sessionstart.prior"), fixture("sessionstart.nudge")
+UPS_PRIOR, UPS_NUDGE = fixture("userpromptsubmit.prior"), fixture("userpromptsubmit.nudge")
+check("wire fixtures end in a system message after the user message carrying NUDGE",
+      all(r["messages"][-1]["role"] == "system" for r in (SS_PRIOR, SS_NUDGE, UPS_PRIOR, UPS_NUDGE))
+      and all(r["messages"][-2]["content"][-1]["text"] == NUDGE for r in (SS_NUDGE, UPS_NUDGE)))
+check("SessionStart hook context trailing the nudge (wire 27163/27166): swallowed",
+      decide(SS_PRIOR, SS_NUDGE) == {"tail": "bundled"})
+check("UserPromptSubmit hook context trailing the nudge (wire 18389/18390): swallowed",
+      decide(UPS_PRIOR, UPS_NUDGE) == {"tail": "bundled"})
+HOOK = {"role": "system", "content": "PostToolUse:Bash hook additional context: ok"}
+check("tool_result tail with a trailing system message: swallowed",
+      decide(req(PRIOR_TOOL["messages"] + [HOOK]), req(NUDGE_TOOL["messages"] + [HOOK]))
+      == {"tail": "tool_result"})
+check("bare nudge with a trailing system message: swallowed",
+      decide(PRIOR_DM, req(HIST + [{"role": "user", "content": DM},
+                                   {"role": "user", "content": NUDGE}, HOOK])) == {"tail": "bare"})
+ss_user = SS_NUDGE["messages"][-2]
+ss_changed = {**SS_NUDGE, "messages": SS_NUDGE["messages"][:-2] + [
+    {**ss_user, "content": ss_user["content"][:-2] + [
+        {"type": "text", "text": ss_user["content"][-2]["text"][:-1] + " and more\n"},
+        ss_user["content"][-1]]},
+    SS_NUDGE["messages"][-1]]}
+check("trailing system, user message differs from the prior beyond NUDGE: forwarded",
+      "candidate" in t._nudge_pre(ss_changed, PATH, True) and decide(SS_PRIOR, ss_changed) is None)
+tr_changed = req(HIST + [{"role": "assistant", "content": [TOOL_USE]},
+                          {"role": "user", "content": [{**TOOL_RESULT, "content": "changed"}, NUDGE_BLOCK]},
+                          HOOK])
+check("trailing system, tool_result differs from the prior: forwarded",
+      "candidate" in t._nudge_pre(tr_changed, PATH, True)
+      and decide(req(PRIOR_TOOL["messages"] + [HOOK]), tr_changed) is None)
+check("trailing system after a user message without NUDGE: no candidate",
+      "candidate" not in t._nudge_pre(SS_PRIOR, PATH, True))
+check("trailing system, non-stream: forwarded",
+      decide(SS_PRIOR, {**SS_NUDGE, "stream": False}) is None)
+
 print("[flag]")
 check("default mode is routed", t.SWALLOW_EMPTY_NUDGE == "routed", t.SWALLOW_EMPTY_NUDGE)
 check("routed + unrouted request: forwarded", decide(PRIOR_TOOL, NUDGE_TOOL, routed=False) is None)

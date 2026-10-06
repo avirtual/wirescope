@@ -3658,11 +3658,15 @@ _NUDGE_SPENT = collections.OrderedDict()
 _NUDGE_PRIOR_MAX = 2000
 
 
-def _nudge_digest(msgs, drop_trailing_system=False):
+def _nudge_drop_trailing_system(msgs):
     msgs = list(msgs)
-    while (drop_trailing_system and msgs and isinstance(msgs[-1], dict)
-           and msgs[-1].get("role") == "system"):
+    while msgs and isinstance(msgs[-1], dict) and msgs[-1].get("role") == "system":
         msgs.pop()
+    return msgs
+
+
+def _nudge_digest(msgs, drop_trailing_system=False):
+    msgs = _nudge_drop_trailing_system(msgs) if drop_trailing_system else list(msgs)
     h = hashlib.blake2b(digest_size=20)
     for m in msgs:
         if isinstance(m, dict) and isinstance(m.get("content"), str):
@@ -3673,6 +3677,7 @@ def _nudge_digest(msgs, drop_trailing_system=False):
 
 
 def _nudge_candidate(msgs):
+    msgs = _nudge_drop_trailing_system(msgs)
     last = msgs[-1] if msgs else None
     if not isinstance(last, dict) or last.get("role") != "user":
         return None

@@ -1,0 +1,462 @@
+{
+ "model": "claude-opus-5-5",
+ "stream": true,
+ "messages": [
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "text 1\n"
+    },
+    {
+     "type": "text",
+     "text": "text 2"
+    }
+   ]
+  },
+  {
+   "role": "system",
+   "content": "SessionStart hook additional context: text 3",
+   "output_config": {
+    "effort": "medium"
+   }
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "tool_use",
+     "id": "toolu_01",
+     "name": "Bash",
+     "input": {
+      "command": "text 4"
+     }
+    }
+   ]
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "tool_use_id": "toolu_01",
+     "type": "tool_result",
+     "content": "text 5",
+     "is_error": false
+    }
+   ]
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "thinking",
+     "thinking": "text 6",
+     "signature": "text 7"
+    },
+    {
+     "type": "tool_use",
+     "id": "toolu_02",
+     "name": "Bash",
+     "input": {
+      "command": "text 8"
+     }
+    }
+   ]
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "tool_use_id": "toolu_02",
+     "type": "tool_result",
+     "content": "text 9",
+     "is_error": false
+    }
+   ]
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "tool_use",
+     "id": "toolu_03",
+     "name": "Bash",
+     "input": {
+      "command": "text 10"
+     }
+    }
+   ]
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "tool_use_id": "toolu_03",
+     "type": "tool_result",
+     "content": "text 11",
+     "is_error": false
+    }
+   ]
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "thinking",
+     "thinking": "text 6",
+     "signature": "text 12"
+    },
+    {
+     "type": "tool_use",
+     "id": "toolu_04",
+     "name": "Bash",
+     "input": {
+      "command": "text 13"
+     }
+    }
+   ]
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "tool_use_id": "toolu_04",
+     "type": "tool_result",
+     "content": "text 14",
+     "is_error": false
+    }
+   ]
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "thinking",
+     "thinking": "text 6",
+     "signature": "text 15"
+    },
+    {
+     "type": "tool_use",
+     "id": "toolu_05",
+     "name": "Bash",
+     "input": {
+      "command": "text 16"
+     }
+    }
+   ]
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "tool_use_id": "toolu_05",
+     "type": "tool_result",
+     "content": "text 17",
+     "is_error": false
+    }
+   ]
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "thinking",
+     "thinking": "text 6",
+     "signature": "text 18"
+    },
+    {
+     "type": "tool_use",
+     "id": "toolu_06",
+     "name": "Bash",
+     "input": {
+      "command": "text 19"
+     }
+    }
+   ]
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "tool_use_id": "toolu_06",
+     "type": "tool_result",
+     "content": "text 20",
+     "is_error": false
+    }
+   ]
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "thinking",
+     "thinking": "text 6",
+     "signature": "text 21"
+    },
+    {
+     "type": "tool_use",
+     "id": "toolu_07",
+     "name": "Bash",
+     "input": {
+      "command": "text 22"
+     }
+    }
+   ]
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "tool_use_id": "toolu_07",
+     "type": "tool_result",
+     "content": "text 23",
+     "is_error": false
+    }
+   ]
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "tool_use",
+     "id": "toolu_08",
+     "name": "Bash",
+     "input": {
+      "command": "text 24"
+     }
+    }
+   ]
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "tool_use_id": "toolu_08",
+     "type": "tool_result",
+     "content": "text 25",
+     "is_error": false
+    }
+   ]
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "tool_use",
+     "id": "toolu_09",
+     "name": "Bash",
+     "input": {
+      "command": "text 26"
+     }
+    }
+   ]
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "tool_use_id": "toolu_09",
+     "type": "tool_result",
+     "content": "text 27",
+     "is_error": false
+    }
+   ]
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "text 28"
+    },
+    {
+     "type": "tool_use",
+     "id": "toolu_10",
+     "name": "Bash",
+     "input": {
+      "command": "text 29"
+     }
+    }
+   ]
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "tool_use_id": "toolu_10",
+     "type": "tool_result",
+     "content": "text 30",
+     "is_error": false
+    }
+   ]
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "thinking",
+     "thinking": "text 6",
+     "signature": "text 31"
+    },
+    {
+     "type": "tool_use",
+     "id": "toolu_11",
+     "name": "Bash",
+     "input": {
+      "command": "text 32"
+     }
+    }
+   ]
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "tool_use_id": "toolu_11",
+     "type": "tool_result",
+     "content": "text 33",
+     "is_error": false
+    }
+   ]
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "thinking",
+     "thinking": "text 6",
+     "signature": "text 34"
+    },
+    {
+     "type": "tool_use",
+     "id": "toolu_12",
+     "name": "Bash",
+     "input": {
+      "command": "text 35"
+     }
+    }
+   ]
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "tool_use_id": "toolu_12",
+     "type": "tool_result",
+     "content": "text 33",
+     "is_error": false
+    }
+   ]
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "text 36"
+    }
+   ]
+  },
+  {
+   "role": "user",
+   "content": "text 37"
+  },
+  {
+   "role": "system",
+   "content": "UserPromptSubmit hook additional context: text 38"
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "thinking",
+     "thinking": "text 6",
+     "signature": "text 39"
+    },
+    {
+     "type": "tool_use",
+     "id": "toolu_13",
+     "name": "Bash",
+     "input": {
+      "command": "text 40"
+     }
+    }
+   ]
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "tool_use_id": "toolu_13",
+     "type": "tool_result",
+     "content": "text 41",
+     "is_error": false
+    }
+   ]
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "tool_use",
+     "id": "toolu_14",
+     "name": "Bash",
+     "input": {
+      "command": "text 42"
+     }
+    }
+   ]
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "tool_use_id": "toolu_14",
+     "type": "tool_result",
+     "content": "text 33",
+     "is_error": false
+    }
+   ]
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "text 43",
+     "cache_control": {
+      "type": "ephemeral",
+      "ttl": "1h"
+     }
+    }
+   ]
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "text 44\n"
+    },
+    {
+     "type": "text",
+     "text": "[Your previous response had no visible output. Please continue and produce a user-visible response.]"
+    }
+   ]
+  },
+  {
+   "role": "system",
+   "content": [
+    {
+     "type": "text",
+     "text": "UserPromptSubmit hook additional context: text 45",
+     "cache_control": {
+      "type": "ephemeral",
+      "ttl": "1h"
+     }
+    }
+   ]
+  }
+ ]
+}
