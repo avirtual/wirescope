@@ -92,7 +92,7 @@ def check(name, cond, detail=""):
         FAILS.append(name)
 
 
-FIX = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "aux")
+FIX = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "aux_sidecalls")
 
 
 def fixture(name):
