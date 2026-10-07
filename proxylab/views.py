@@ -629,11 +629,13 @@ def _load_last_request_disk(session_id, subkey=None):
         if subkey is not None:
             if subkey not in (summ.get("agent_id"), summ.get("role")):
                 continue
+            if summ.get("sidecall"):
+                side_call = side_call or (rf, rec)
+                continue
         elif not codex_mod._is_openai_body(obj):  # codex: no roles/subagents
             if summ.get("role") not in ("parent", "unknown"):
                 continue
-            if not summ.get("n_tools"):
-                # title/probe side-call shape — keep only as a last resort
+            if not summ.get("n_tools") or summ.get("sidecall"):
                 side_call = side_call or (rf, rec)
                 continue
         pick = (rf, rec)

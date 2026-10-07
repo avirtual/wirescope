@@ -183,6 +183,8 @@ Anthropic sessions:
       "turn_end": true,
       "role": "parent",                     // proxy's request classification: parent | sub | title | unknown…
       "title_call": false,                  // the CLI's title-generator side-call
+      "request_class": "main",              // x-claude-code-request-class header, null when absent
+      "agent_type": null,                   // x-claude-code-agent-type header (subagents), null when absent
       "text": "…full assistant text…",
       "tool_uses": ["Bash", "Read"],        // tool_use block names this response
       "usage": {                            // wire receipts, null when absent

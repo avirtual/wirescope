@@ -1181,6 +1181,8 @@ def _is_seat_request(p):
     # (same prefix) but pairing IT against a stale stash reads as a bust
     if summ.get("keepwarm"):
         return False
+    if summ.get("sidecall") in ("agent_summary", "auxiliary"):
+        return False
     names = [n for n in (summ.get("tool_names") or []) if isinstance(n, str)]
     if names:
         return any(not n.startswith(_SERVER_TOOL_TYPES) for n in names)
