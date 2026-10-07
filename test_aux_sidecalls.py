@@ -69,17 +69,17 @@ os.environ["LOG_DIR"] = LOG_DIR
 os.environ["WARMTH_DB"] = os.path.join(tempfile.mkdtemp(prefix="aux-db-"), "w.sqlite")
 os.environ.pop("WIRESCOPE_PASSTHROUGH", None)
 
-import logproxy as lp  # noqa: E402
-from proxylab import billing as billing_mod  # noqa: E402
-from proxylab import core as core_mod  # noqa: E402
-from proxylab import hold as hold_mod  # noqa: E402
-from proxylab import meta as meta_mod  # noqa: E402
-from proxylab import pinger as pinger_mod  # noqa: E402
-from proxylab import report as report_mod  # noqa: E402
-from proxylab import status as status_mod  # noqa: E402
-from proxylab import subs as subs_mod  # noqa: E402
-from proxylab import writer as writer_mod  # noqa: E402
-from starlette.testclient import TestClient  # noqa: E402
+import logproxy as lp
+from proxylab import billing as billing_mod
+from proxylab import core as core_mod
+from proxylab import hold as hold_mod
+from proxylab import meta as meta_mod
+from proxylab import pinger as pinger_mod
+from proxylab import report as report_mod
+from proxylab import status as status_mod
+from proxylab import subs as subs_mod
+from proxylab import writer as writer_mod
+from starlette.testclient import TestClient
 
 core_mod.UPSTREAM = f"http://127.0.0.1:{PORT}"
 
