@@ -1349,7 +1349,8 @@ def _capture_scan(session, since_ts=None, _only_stems=None):
     turn is not evidence of waste. `used` is the RAW invocation count (3 Reads in
     one turn = 3), per clodex's contract.
 
-    Returns (tools, skills), each {key -> {evaluable_turns, by_tool|by_skill}},
+    Returns (tools, skills), each {key -> {evaluable_turns, carried_requests,
+    by_tool|by_skill}},
     keyed by agent line: 'main' for routed parent/unknown-role turns, else the
     subagent INSTANCE's x-claude-code-agent-id (fallback role) — the same key
     _context_snapshot resolves per agent, so the merge lines up. Empty maps for a

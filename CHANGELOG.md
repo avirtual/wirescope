@@ -5,7 +5,7 @@ Convention: add the new version's entry at the top of the release-history sectio
 One entry per tag; a line per meaningful change; measurements inline where they justify the change.
 Deep rationale lives in the module docstrings and INTEGRATION.md / SUBSCRIBERS.md / WIRESCOPE.md — this file is the "what changed when" index.
 
-## v0.6.79 — unreleased
+## v0.6.79 — 2026-10-08 — Haiku 5.5 priced, including its >100k prompt tier; title side-calls recognized again; request-class and agent-type headers read
 
 - **Claude Haiku 5.5 is priced, including its prompt-length tier (a request over 100k prompt tokens, counting input + cache read + cache write, bills every category at 5×), and the hold's auth bootstrap now spawns Haiku 5.5.** Claude Code 2.1.293 made `claude-haiku-5-5` the default Haiku and no `PRICES` row matched it, so its traffic priced as `est_usd=None`. Short rates $0.10/$0.50 (writes 0.125/0.20, read 0.01); long rates $0.50/$2.50 (0.625/1.00, 0.05) on the WHOLE request, output included. The tier lives in `PRICES_PROMPT_TIER` and `_price_for(..., *, prompt_tokens=)` applies it per request; `/_report` re-prices each receipt at its own tier, and its carriage and cache-miss read-equivalent no longer price a multi-request token sum at one request's rate. `WARMTH_AUTH_BOOTSTRAP_MODEL` defaults to `claude-haiku-5-5`.
 - `test_haiku55_pricing.py` (new): short at 99,999 prompt tokens and long at 100,001 on every category including output, a mostly-cached request crossing, 1h writes at $1.00, opus-5.5/sonnet-5.5 unchanged at 150k, a dated `claude-haiku-5-5-YYYYMMDD` id, the keyword-only `prompt_tokens`, the `/_context` reclaim panel, and the `/_report` disk path (cost decomposition, timeline series, cache-miss read-equivalent, line carriage rate).
