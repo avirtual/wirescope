@@ -355,14 +355,6 @@ check("typed literal NUDGE after a text reply: forwarded upstream", len(STUB_SEE
 check("counter unchanged by forwarded requests",
       c.get("/_status").json()["proxy"].get("nudge_swallowed") == {"seat-a": 1})
 
-post(ROUTE, PRIOR_TOOL)
-t.DELIVER_PROTOTYPE = True
-t._DELIVER_QUEUE[SID] = ["[agent:from peer] queued dm"]
-post(ROUTE, NUDGE_TOOL)
-check("nudge carrying a DELIVER_PROTOTYPE injected dm: forwarded upstream",
-      len(STUB_SEEN) == 1 and b"queued dm" in STUB_SEEN[0]["body"], len(STUB_SEEN))
-t.DELIVER_PROTOTYPE = False
-
 hints_mod.set_hints({"hints": [{"id": "nudge-tail", "text": "tail hint text"}]}, agent="seat-a")
 post(ROUTE, PRIOR_TOOL)
 check("tail hint lands after the last block of the forwarded request",
