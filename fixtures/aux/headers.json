@@ -1,0 +1,17 @@
+{
+ "title": {
+  "x-claude-code-request-class": "auxiliary"
+ },
+ "agent_summary": {
+  "x-claude-code-request-class": "auxiliary",
+  "x-claude-code-agent-id": "a0123456789abcdef"
+ },
+ "subagent": {
+  "x-claude-code-request-class": "subagent",
+  "x-claude-code-agent-type": "general-purpose",
+  "x-claude-code-agent-id": "a0123456789abcdef"
+ },
+ "webfetch": {
+  "x-claude-code-request-class": "auxiliary"
+ }
+}

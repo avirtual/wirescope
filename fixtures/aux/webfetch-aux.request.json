@@ -1,0 +1,33 @@
+{
+ "model": "claude-fable-5-1",
+ "messages": [
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "\nWeb page content:\n---\nUpload client 2.0 adds retries.\n---\n\nWhat changed in 2.0?\n\nProvide a concise response based only on the content above. In your response:\n - Enforce a strict 125-character maximum for quotes from any source document. Open Source Software is ok as long as we respect the license.\n - Use quotation marks for exact language from articles; any language outside of the quotation should never be word-for-word the same.\n - You are not a lawyer and never comment on the legality of your own prompts and responses.\n - Never produce or reproduce exact song lyrics.\n"
+    }
+   ]
+  }
+ ],
+ "system": [
+  {
+   "type": "text",
+   "text": "x-anthropic-billing-header: cc_version=2.1.288.211; cc_entrypoint=cli;"
+  },
+  {
+   "type": "text",
+   "text": "You are Claude Code, Anthropic's official CLI for Claude."
+  }
+ ],
+ "tools": [],
+ "metadata": {
+  "user_id": "{\"device_id\":\"dev-placeholder\",\"account_uuid\":\"acct-placeholder\",\"session_id\":\"00000000-0000-4000-8000-0000000000a1\"}"
+ },
+ "max_tokens": 64000,
+ "output_config": {
+  "effort": "high"
+ },
+ "stream": true
+}
