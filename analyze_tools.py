@@ -33,29 +33,7 @@ CHARS_PER_TOK = 2.8        # dense JSON tool schemas ~2.8 ch/tok (wire-cal vs
                            # /context 2026-07-18); mirrors status._SCHEMA_CHARS_PER_TOK
 DEFAULT_MIN_TURNS = 3      # successful turns needed before we call a tool DEAD
 
-# approx public list USD/1M (mirror of logproxy.PRICES); cache_read is the
-# realistic recurring rate for tool schemas (they live in the cached prefix).
-# Longest-prefix match; opus repriced at 4.5 ($15->$5 in), hence the split.
-PRICES = {
-    "claude-fable-5":  {"in": 10.0, "cache_read": 1.00},
-    "claude-opus-4-5": {"in": 5.0,  "cache_read": 0.50},
-    "claude-opus-4-6": {"in": 5.0,  "cache_read": 0.50},
-    "claude-opus-4-7": {"in": 5.0,  "cache_read": 0.50},
-    "claude-opus-4-8": {"in": 5.0,  "cache_read": 0.50},
-    "claude-opus-4":   {"in": 15.0, "cache_read": 1.50},   # legacy 4.0/4.1
-    "claude-sonnet-4": {"in": 3.0,  "cache_read": 0.30},
-    "claude-haiku-4":  {"in": 1.0,  "cache_read": 0.10},
-}
-
-
-def _price(model):
-    """Longest-prefix match. None for an unknown model — the caller FLAGS it
-    instead of silently pricing at assumed rates (pricing-blindness guard)."""
-    best = None
-    for pfx, p in PRICES.items():
-        if (model or "").startswith(pfx) and (best is None or len(pfx) > len(best[0])):
-            best = (pfx, p)
-    return best[1] if best else None
+_ASSUMED_RATES = {"in": 3.0, "cache_read": 0.30}
 
 
 def _session_id(rec, body):
@@ -96,12 +74,14 @@ def main():
         else:
             root = a; i += 1
     root = Path(root or "logs")
+    from proxylab import billing
 
     # group -> tool -> stats
     G = defaultdict(lambda: defaultdict(lambda: {
         "loaded_turns": 0, "evaluable_turns": 0, "called_turns": 0,
-        "schema_chars": 0, "model": None}))
+        "schema_chars": 0, "model": None, "cr_rate_sum": 0.0, "in_rate_sum": 0.0}))
     group_meta = defaultdict(lambda: {"sessions": set(), "models": set(),
+                                      "unpriced": set(),
                                       "loaded_turns": 0, "evaluable_turns": 0})
 
     req_files = sorted(root.rglob("*.request.json"))
@@ -123,8 +103,13 @@ def main():
         ok = bool(resp) and resp.get("status_code") == 200
         called = set((resp.get("meta") or {}).get("tool_uses") or []) if resp else set()
 
+        tokens = ((resp or {}).get("billing") or {}).get("tokens")
+        rates = billing._price_for(model, prompt_tokens=billing._prompt_tokens(tokens))
         gm = group_meta[key]
         gm["sessions"].add(sid); gm["models"].add(model)
+        if rates is None:
+            gm["unpriced"].add(model)
+            rates = _ASSUMED_RATES
         gm["loaded_turns"] += 1
         gm["evaluable_turns"] += 1 if ok else 0
 
@@ -134,6 +119,8 @@ def main():
             name = t.get("name") or "?"
             s = G[key][name]
             s["loaded_turns"] += 1
+            s["cr_rate_sum"] += rates["cache_read"]
+            s["in_rate_sum"] += rates["in"]
             s["schema_chars"] = max(s["schema_chars"], len(json.dumps(t)))
             s["model"] = s["model"] or model
             if ok:
@@ -153,30 +140,28 @@ def main():
         gm = group_meta[key]
         rows = []
         dead_tok = total_tok = 0
+        dead_lo = dead_hi = 0.0
         for name, s in G[key].items():
             tok = int(s["schema_chars"] / CHARS_PER_TOK)
             carried = tok * s["loaded_turns"]          # re-shipped every turn
             total_tok += carried
+            grand_total += tok * s["cr_rate_sum"] / 1e6
             if s["called_turns"] > 0:
                 verdict = f"used {s['called_turns']}/{s['evaluable_turns']}"
             elif s["evaluable_turns"] >= min_turns:
                 verdict = "DEAD"; dead_tok += carried
+                dead_lo += tok * s["cr_rate_sum"] / 1e6
+                dead_hi += tok * s["in_rate_sum"] / 1e6
             else:
                 verdict = f"unknown ({s['evaluable_turns']} ok turns)"
             rows.append((carried, name, tok, s["loaded_turns"], s["called_turns"],
                          s["evaluable_turns"], verdict))
         rows.sort(reverse=True)
-        model_key = next(iter(gm["models"])) if gm["models"] else None
-        p = _price(model_key)
-        assumed = p is None
-        if assumed:                       # keep the math, but never silently
-            p = {"in": 3.0, "cache_read": 0.30}
-        dead_lo = dead_tok * p["cache_read"] / 1e6     # recurring even if cached
-        dead_hi = dead_tok * p["in"] / 1e6
-        grand_dead += dead_lo; grand_total += total_tok * p["cache_read"] / 1e6
+        grand_dead += dead_lo
 
-        flag = (f"   [UNPRICED model {model_key!r}: $ below ASSUME sonnet rates "
-                "— add it to PRICES]" if assumed else "")
+        flag = (f"   [UNPRICED model {', '.join(map(repr, sorted(gm['unpriced'], key=str)))}: "
+                "$ below ASSUME sonnet rates — add it to proxylab/billing.py PRICES]"
+                if gm["unpriced"] else "")
         print(f"## {key}   ({len(gm['sessions'])} sessions, "
               f"{gm['loaded_turns']} tool-loading turns, {gm['evaluable_turns']} ran ok)"
               f"{flag}")

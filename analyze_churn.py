@@ -55,26 +55,26 @@ STRIP_MARKER = "[Old tool result content cleared]"   # STRIP_PRIOR_READS sentine
 OVERWRITE_TOOLS = {"Write"}                       # full replace -> whole read stale
 EDIT_TOOLS = {"Edit", "MultiEdit", "NotebookEdit"}  # partial -> read partly live
 
-# recurring cache_read rate is the honest per-turn carriage tax for a result that
-# lives in the cached prefix; uncached "in" is the cold-write / re-read rate.
-PRICES = {
-    "claude-fable-5":  {"in": 10.0, "cache_read": 1.00},
-    "claude-opus-4-5": {"in": 5.0,  "cache_read": 0.50},
-    "claude-opus-4-6": {"in": 5.0,  "cache_read": 0.50},
-    "claude-opus-4-7": {"in": 5.0,  "cache_read": 0.50},
-    "claude-opus-4-8": {"in": 5.0,  "cache_read": 0.50},
-    "claude-opus-4":   {"in": 15.0, "cache_read": 1.50},
-    "claude-sonnet-4": {"in": 3.0,  "cache_read": 0.30},
-    "claude-haiku-4":  {"in": 1.0,  "cache_read": 0.10},
-}
+_DEFAULT_RATES = {"in": 5.0, "cache_read": 0.50}
 
 
-def _price(model):
-    best = None
-    for pfx, p in PRICES.items():
-        if (model or "").startswith(pfx) and (best is None or len(pfx) > len(best[0])):
-            best = (pfx, p)
-    return best[1] if best else {"in": 5.0, "cache_read": 0.50}  # default opus-ish
+def _snapshot_rates(snaps):
+    from proxylab import billing
+    models = {model for _, model, _ in snaps.values()}
+    if len(models) != 1:
+        return _DEFAULT_RATES
+    per = []
+    for _, model, src in snaps.values():
+        try:
+            rp = src.with_name(src.name.replace(".request.json", ".response.json"))
+            tokens = (json.load(open(rp)).get("billing") or {}).get("tokens")
+        except Exception:
+            tokens = None
+        r = billing._price_for(model, prompt_tokens=billing._prompt_tokens(tokens))
+        if not r:
+            return _DEFAULT_RATES
+        per.append(r)
+    return {k: sum(r[k] for r in per) / len(per) for k in _DEFAULT_RATES}
 
 
 def _session_id(rec, body):
@@ -127,7 +127,7 @@ def _result_text(content):
 
 def _fullest_snapshot(req_files):
     """Per session, the request whose message history is longest = the complete
-    ordered transcript. Returns {sid: (body, model)}."""
+    ordered transcript."""
     best = {}
     for f in req_files:
         try:
@@ -139,9 +139,9 @@ def _fullest_snapshot(req_files):
             continue
         msgs = body.get("messages") or []
         sid = _session_id(rec, body) or f"_nosess::{f.parent.name}"
-        if sid not in best or len(msgs) > len(best[sid][2]):
-            best[sid] = (body, body.get("model"), msgs)
-    return {sid: (msgs, model) for sid, (body, model, msgs) in best.items()}
+        if sid not in best or len(msgs) > len(best[sid][0]):
+            best[sid] = (msgs, body.get("model"), f)
+    return best
 
 
 def _walk(msgs):
@@ -430,7 +430,7 @@ def main():
     edit = {"n": 0, "old": 0, "new": 0, "old_recov": 0}
     edit_depth = defaultdict(int)      # (sid,path) -> edit count
 
-    for sid, (msgs, model) in snaps.items():
+    for sid, (msgs, model, _src) in snaps.items():
         models.add(model)
         classes, uses, result_by_id = classify_session(msgs)
 
@@ -480,7 +480,7 @@ def main():
 
     total_read_tok = sum(a["tok"] for a in agg.values())
     total_read_n = sum(a["n"] for a in agg.values())
-    p = _price(next(iter(models)) if len(models) == 1 else None)
+    p = _snapshot_rates(snaps)
     multi_model = len(models) > 1
 
     print(f"# read-churn ledger  ({len(req_files)} request files, "

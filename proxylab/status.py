@@ -1403,20 +1403,27 @@ def _capture_scan(session, since_ts=None, _only_stems=None):
                     receipt = (False, [])
             return receipt
 
-        if (summ.get("n_tools") or 0) and not summ.get("sidecall"):
-            g = tools.setdefault(key, {"evaluable_turns": 0,
+        side = bool(summ.get("sidecall"))
+        if summ.get("n_tools") or 0:
+            g = tools.setdefault(key, {"evaluable_turns": 0, "carried_requests": 0,
                                        "by_tool": collections.Counter()})
             ok, called = _resp()
             if ok:
+                g["carried_requests"] += 1
+            if ok and not side:
                 g["evaluable_turns"] += 1
                 for name in called:
                     if name:
                         g["by_tool"][name] += 1
 
-        g = skills.setdefault(key, {"evaluable_turns": 0,
+        g = skills.setdefault(key, {"evaluable_turns": 0, "carried_requests": 0,
                                     "by_skill": collections.Counter()})
         if _file_contains(f, _SKILLS_NEEDLE) and _resp()[0]:
-            g["evaluable_turns"] += 1
+            g["carried_requests"] += 1
+            if not side:
+                g["evaluable_turns"] += 1
+        if side:
+            continue
         for name in _sse_skill_names(
                 f.with_name(f.name.replace(".request.json", ".response.sse"))):
             g["by_skill"][name] += 1
@@ -1475,9 +1482,10 @@ _LIFETIME_MEMO_MAX = 32
 def _merge_tally(dst, src, kind):
     """Fold one scan's tally into a running one, in place."""
     for key, g in src.items():
-        d = dst.setdefault(key, {"evaluable_turns": 0,
+        d = dst.setdefault(key, {"evaluable_turns": 0, "carried_requests": 0,
                                  kind: collections.Counter()})
         d["evaluable_turns"] += g["evaluable_turns"]
+        d["carried_requests"] += g["carried_requests"]
         d[kind].update(g[kind])
     return dst
 
@@ -1486,6 +1494,7 @@ def _copy_tally(t, kind):
     """A deep-enough copy that a caller mutating the result (the _apply_*
     functions sort and stamp in place) cannot corrupt the memo."""
     return {k: {"evaluable_turns": g["evaluable_turns"],
+                "carried_requests": g["carried_requests"],
                 kind: collections.Counter(g[kind])} for k, g in t.items()}
 
 

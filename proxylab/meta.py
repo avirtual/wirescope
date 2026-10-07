@@ -3,6 +3,7 @@ import json
 import re
 import time
 
+from proxylab import billing as billing_mod
 from proxylab import pinger as pinger_mod
 from proxylab import store as store_mod
 from proxylab import writer as writer_mod
@@ -95,12 +96,7 @@ def _input_token_total(usage):
     can never disagree. None when there's no usage yet."""
     if not usage:
         return None
-    rd = usage.get("cache_read_input_tokens") or 0
-    wr = ((usage.get("cache_write_5m_tokens") or 0)
-          + (usage.get("cache_write_1h_tokens") or 0)) \
-        or usage.get("cache_write_flat_tokens") or 0
-    inp = usage.get("input_tokens") or 0
-    return rd + wr + inp
+    return billing_mod._prompt_tokens(usage)
 
 
 def _context_stats(session_id):

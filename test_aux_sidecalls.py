@@ -2,6 +2,7 @@
 import http.server
 import json
 import os
+import re
 import socket
 import sys
 import tempfile
@@ -342,6 +343,23 @@ pairs = report_mod._bust_scan(SID)
 sp = [p for p in pairs if (p["summary"] or {}).get("sidecall") == "agent_summary"]
 check("agent-summary call: kept out of the bust lineage",
       len(sp) == 1 and not report_mod._is_seat_request(sp[0]))
+rep = c.get(f"/_report?session={SID}").json()
+dw = [f for f in rep["findings"] if f["id"] == f"deadweight_tools:{AID}"]
+d_pairs = list(report_mod._iter_pairs(SID))
+d_rates, _ = report_mod._line_rates(report_mod._line_rate_index(d_pairs), AID)
+check("deadweight_tools on a sub line: reclaim multiplies by the 2 requests that carried the roster",
+      len(dw) == 1 and dw[0]["requests"] == 2
+      and dw[0]["reclaimable_tokens"] == 2 * dw[0]["reclaimable_tokens_per_request"] > 0
+      and dw[0]["reclaimable_usd"] == report_mod._reclaimable_carriage_usd(
+          dw[0]["reclaimable_tokens_per_request"], 2, d_rates,
+          write_key=report_mod._line_write_key(d_pairs, AID)), dw)
+check("deadweight_tools on a sub line: utilization still counts 1 evaluable turn",
+      len(dw) == 1 and dw[0]["evidence"]["evaluable_requests"] == 1, dw and dw[0]["evidence"])
+check("_capture_scan: the agent-summary call carried the tools roster",
+      status_mod._capture_scan(SID)[0][AID]["carried_requests"] == 2,
+      status_mod._capture_scan(SID)[0].get(AID))
+check("/_report: REPORT_VERSION moved past 4 for the request-count and reclaim changes",
+      rep["report_version"] == 5, rep["report_version"])
 ent, _, _ = lp.views._load_last_request_disk(SID, subkey=AID)
 check("cold sub view picks the turn, not the agent-summary call",
       ent and ent["obj"]["messages"][-1] == SUB_TURN["messages"][-1])
@@ -384,6 +402,80 @@ check("/_session&turn= navigator: a main-line agent_summary with tools and histo
       fs_summ)
 check("/_session&turn= navigator: the call ordinals skip the main-line agent_summary",
       str(fs_path) not in {str(k["path"]) for k in lp.views._call_ordinals(SID)["calls"]})
+
+print("[main-line request counts]")
+main_caps = []
+for rf in writer_mod.Path(LOG_DIR).rglob("*.request.json"):
+    s_ = json.loads(rf.read_text())["summary"]
+    if s_["role"] in ("parent", "unknown", None):
+        main_caps.append((s_, json.loads(rf.with_name(rf.name.replace(".request.json", ".response.json"))
+                                         .read_text())["billing"].get("est_usd") or 0))
+real_main = [s_ for s_, _ in main_caps if not s_["sidecall"]]
+side_main = [s_["sidecall"] for s_, _ in main_caps if s_["sidecall"]]
+check("main line fixture: 4 real calls and 5 side-calls (3 titles, 1 auxiliary, 1 agent_summary)",
+      len(real_main) == 4 and sorted(side_main) == ["agent_summary", "auxiliary", "title", "title", "title"],
+      (len(real_main), sorted(side_main)))
+split = report_mod.line_split(report_mod._bust_scan(SID))
+m_split = [ln for ln in split["lines"] if ln["key"] == "main"][0]
+m_scope = [a for a in c.get(f"/_report?session={SID}").json()["scope"]["agents"] if a["line"] == "main"][0]
+check("line_split main: requests leave out its side-calls, sidecalls counts them",
+      m_split["requests"] == 4 and m_split["sidecalls"] == 5, m_split)
+check("scope.agents[] main: requests leave out its side-calls, sidecalls counts them",
+      m_scope["requests"] == 4 and m_scope["sidecalls"] == 5, m_scope)
+main_usd = sum(u for _, u in main_caps)
+check("main line cost still includes its side-calls",
+      main_usd > 0 and abs(m_split["est_usd"] - main_usd) < 1e-6 and abs(m_scope["est_usd"] - main_usd) < 1e-6,
+      (m_split["est_usd"], m_scope["est_usd"], main_usd))
+s_split = [ln for ln in split["lines"] if ln["key"] == AID][0]
+s_scope = [a for a in c.get(f"/_report?session={SID}").json()["scope"]["agents"] if a["agent_id"] == AID][0]
+check("sub line: sidecalls counts its agent-summary call on both surfaces",
+      s_split["sidecalls"] == 1 and s_scope["sidecalls"] == 1, (s_split, s_scope))
+check("line_split total requests still equal the sum of its rows",
+      split["requests"] == sum(ln["requests"] for ln in split["lines"])
+      + split["classifier"]["requests"] + split["keepwarm"]["requests"], split)
+panel = lp.views._session_lines_html(SID, split, [])
+tot_req = re.search(r'<tr class="total">.*?<td><b>(\d+)</b></td>', panel)
+row_reqs = [int(n) for n in re.findall(r'<tr class="[^"]*"><td>.*?</td><td class="dim">.*?</td><td>.*?</td><td>(\d+)</td>', panel)]
+check("/_session lines panel: the total row adds up to its rows",
+      tot_req is not None and int(tot_req.group(1)) == sum(row_reqs) == split["requests"], (tot_req and tot_req.group(1), row_reqs))
+
+print("[skills tally]")
+SK_SID = "00000000-0000-4000-8000-0000000000b2"
+SK_DIR = os.path.join(LOG_DIR, SK_SID)
+os.makedirs(SK_DIR)
+SKILLS_TEXT = ("The following skills are available for use with the Skill tool:\n\n"
+               "- deadskill: " + "s" * 4000 + "\n")
+SK_BODY = {"model": "claude-opus-5-5", "tools": TOOLS,
+           "system": [{"type": "text", "text": "You are Claude Code."}, {"type": "text", "text": SKILLS_TEXT}],
+           "messages": [{"role": "user", "content": "go"}]}
+
+
+def sk_capture(seq, sidecall):
+    stem = f"{seq}-{SK_SID}-sk"
+    with open(os.path.join(SK_DIR, stem + ".request.json"), "w") as fh:
+        json.dump({"seq": seq, "ts": f"2026-10-08T00:00:0{seq}", "body": SK_BODY,
+                   "summary": {"role": "general-purpose", "agent_id": "askills", "n_tools": 1,
+                               "n_messages": 1, "sidecall": sidecall, "model": "claude-opus-5-5"}}, fh)
+    with open(os.path.join(SK_DIR, stem + ".response.json"), "w") as fh:
+        json.dump({"status_code": 200, "role": "general-purpose", "model": "claude-opus-5-5",
+                   "billing": {"model": "claude-opus-5-5", "billable": True, "est_usd": 0.01,
+                               "tokens": {"input_tokens": 100, "cache_read_input_tokens": 20000}},
+                   "meta": {"tool_uses": []}}, fh)
+
+
+sk_capture(1, None)
+sk_capture(2, "agent_summary")
+sk_tally = status_mod._capture_scan(SK_SID)[1]["askills"]
+check("_capture_scan skills: an agent-summary call is not a skill-evaluable turn",
+      sk_tally["evaluable_turns"] == 1, sk_tally)
+check("_capture_scan skills: the agent-summary call still carried the skills list",
+      sk_tally["carried_requests"] == 2, sk_tally)
+sk_rep = report_mod.session_report(SK_SID)
+sk_dw = [f for f in sk_rep["findings"] if f["id"] == "deadweight_skills:askills"]
+check("deadweight_skills: reclaim multiplies by both requests that carried the list",
+      len(sk_dw) == 1 and sk_dw[0]["requests"] == 2
+      and sk_dw[0]["reclaimable_tokens"] == 2 * sk_dw[0]["reclaimable_tokens_per_request"] > 0
+      and sk_dw[0]["evidence"]["evaluable_requests"] == 1, sk_dw)
 
 print()
 print(f"{len(FAILS)} failure(s)" if FAILS else "all ok")
