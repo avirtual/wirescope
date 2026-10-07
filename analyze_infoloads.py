@@ -226,7 +226,8 @@ def _key(block):
 def rates_for(receipt, billing):
     b = (receipt or {}).get("billing") or {}
     tok = b.get("tokens") or {}
-    r = billing._price_for(b.get("model"), speed=tok.get("speed"))
+    r = billing._price_for(b.get("model"), speed=tok.get("speed"),
+                           prompt_tokens=billing._prompt_tokens(tok))
     if not r:
         return None
     w1 = tok.get("cache_write_1h_tokens") or 0

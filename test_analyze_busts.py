@@ -27,7 +27,10 @@ def ck(name, got, want=True):
 
 
 class _Billing:
-    def _price_for(self, model, speed=None):
+    def _prompt_tokens(self, tokens):
+        return 0
+
+    def _price_for(self, model, speed=None, **kw):
         return {"in": 10.0, "out": 50.0, "cache_write_5m": 12.5, "cache_write_1h": 20.0,
                 "cache_read": 0.25} if model else None
 

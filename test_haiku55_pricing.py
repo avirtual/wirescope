@@ -2,6 +2,7 @@ import json
 import os
 import sys
 import tempfile
+from pathlib import Path
 
 os.environ["LOG_DIR"] = tempfile.mkdtemp(prefix="haiku55_logs_")
 os.environ["WARMTH_DB"] = os.path.join(tempfile.mkdtemp(prefix="haiku55_db_"), "w.sqlite")
@@ -160,9 +161,191 @@ miss = [f for f in rep["findings"] if f["category"] == "cache_misses"]
 check("report cache_misses: read-equivalent priced at the missed request's long read rate",
       len(miss) == 1 and close(miss[0]["evidence"]["read_equiv_usd"], 110_000 * LONG["cr"] / 1e6),
       miss and miss[0]["evidence"])
-lr, _m = report._line_rates(list(report._iter_pairs(SID)), "main")
+lr, _m = report._line_rates(report._line_rate_index(list(report._iter_pairs(SID))), "main")
 check("report line carriage rate is the per-request mean, not the first request's tier",
       close(lr["cache_read"], (SHORT["cr"] + 2 * LONG["cr"]) / 3), lr)
+
+u_edge = dict(inp=50_000, out=2_000, cr=40_000, w5=10_000)
+got = est(H, usage(**u_edge))
+check("exactly 100,000 prompt tokens prices at short rates", close(got, expect(SHORT, **u_edge)), got)
+check("_price_for at exactly 100,000 returns the short row",
+      billing._price_for(H, prompt_tokens=100_000)["in"] == SHORT["in"])
+
+_PAD = "p" * 200_000
+_PANEL_BODY = {"model": H, "system": [{"type": "text", "text": "sys"}],
+               "messages": [{"role": "user", "content": "hi"},
+                            {"role": "assistant", "content": [
+                                {"type": "tool_use", "id": "e1", "name": "Edit",
+                                 "input": {"file_path": "/a.py", "old_string": "a", "new_string": "b"}},
+                                {"type": "tool_use", "id": "b1", "name": "Bash",
+                                 "input": {"command": _PAD}}]},
+                            {"role": "user", "content": [
+                                {"type": "tool_result", "tool_use_id": "e1",
+                                 "content": "The file /a.py has been updated successfully. " + _PAD},
+                                {"type": "tool_result", "tool_use_id": "b1", "is_error": True,
+                                 "content": "failed " + _PAD}]},
+                            {"role": "assistant", "content": [{"type": "text", "text": "ok"}]},
+                            {"role": "user", "content": "next"}]}
+for total, rates, label in ((150_000, LONG, "long"), (50_000, SHORT, "short")):
+    comp = status._composition(_PANEL_BODY, total)
+    for key in ("strip_prior_tool_errors", "strip_prior_edit_acks"):
+        panel = comp.get(key) or {}
+        tok = panel.get("read_reclaim_tokens_per_turn") or 0
+        check(f"/_context {key} panel at {total:,} window prices reads at the {label} rate",
+              tok > 0 and panel["est_read_reclaim_usd_per_turn"] == round(tok / 1e6 * rates["cr"], 4),
+              panel.get("est_read_reclaim_usd_per_turn"))
+
+import analyze_busts
+import analyze_infoloads
+
+LONG_TOK = {"input_tokens": 500, "cache_read_input_tokens": 0, "cache_write_1h_tokens": 110_000}
+m_b, g_b, _ = analyze_busts.price_bust({"write_tokens": 110_000, "uncached_input": 0},
+                                       {"billing": {"model": H, "tokens": LONG_TOK}}, billing)
+check("analyze_busts.price_bust prices a >100k haiku-5-5 receipt at the long tier",
+      close(g_b, round(110_000 * LONG["w1"] / 1e6, 4)) and close(m_b, round(110_000 * (LONG["w1"] - LONG["cr"]) / 1e6, 4)),
+      (m_b, g_b))
+
+_PING_ROOT = tempfile.mkdtemp(prefix="haiku55_pings_")
+_pd = os.path.join(_PING_ROOT, "sess-ping")
+os.makedirs(_pd)
+with open(os.path.join(_pd, "001-sess-parent.request.json"), "w") as fh:
+    json.dump({"ts": "2026-10-08T00:00:00", "body": {"model": H, "max_tokens": 1},
+               "summary": {"role": "parent", "keepwarm": True, "n_tools": 1, "model": H}}, fh)
+with open(os.path.join(_pd, "001-sess-parent.response.json"), "w") as fh:
+    json.dump({"status_code": 200, "billing": {"model": H, "tokens": {
+        "input_tokens": 10, "cache_read_input_tokens": 120_000}}}, fh)
+prow = analyze_busts.scan_pings(_PING_ROOT, 0, None, report, billing)
+check("analyze_busts.scan_pings prices a >100k haiku-5-5 ping read at the long tier",
+      len(prow) == 1 and close(prow[0]["read_usd"], 120_000 * LONG["cr"] / 1e6), prow)
+
+rt = analyze_infoloads.rates_for({"billing": {"model": H, "tokens": LONG_TOK, "est_usd": 0.1}}, billing)
+check("analyze_infoloads.rates_for gives a >100k haiku-5-5 receipt its long rates",
+      close(rt["r_read"] * 1e6, LONG["cr"]) and close(rt["r_write"] * 1e6, LONG["w1"])
+      and close(rt["r_in"] * 1e6, LONG["in"]) and close(rt["r_out"] * 1e6, LONG["out"]), rt)
+
+_LT = {"input_tokens": 1_000, "cache_read_input_tokens": 140_000}
+_ST = {"input_tokens": 1_000, "cache_read_input_tokens": 20_000}
+idx = report._line_rate_index([
+    {"line": "main", "model": H, "tokens": _LT},
+    {"line": "main", "model": H, "tokens": {}},
+    {"line": "main", "model": H, "tokens": _LT},
+    {"line": "sub-a", "model": H, "tokens": _ST},
+    {"line": "sub-a", "model": H, "tokens": _LT},
+])
+check("line mean rate leaves out a pair with empty tokens (a 429 / swallowed / shortcircuit)",
+      close(idx[("main", H)]["cache_read"], LONG["cr"]), idx.get(("main", H)))
+check("one index call carries every line's own mean",
+      close(idx[("sub-a", H)]["cache_read"], (SHORT["cr"] + LONG["cr"]) / 2), idx.get(("sub-a", H)))
+_orig_idx, _idx_calls = report._line_rate_index, []
+report._line_rate_index = lambda pairs: _idx_calls.append(1) or _orig_idx(pairs)
+try:
+    _rep_n = report.session_report(SID)
+finally:
+    report._line_rate_index = _orig_idx
+check("one session report builds the line rate index once, not once per line or finding",
+      len(_idx_calls) == 1 and _rep_n["findings"] is not None, _idx_calls)
+check("_line_rates reads a line's mean and model off the index",
+      report._line_rates(idx, "sub-a") == (idx[("sub-a", H)], H)
+      and report._line_rates(idx, "nope") == (None, None))
+
+from proxylab import meta
+_orig_pt = billing._prompt_tokens
+billing._prompt_tokens = lambda t: 4242
+try:
+    shared = meta._input_token_total({"input_tokens": 1})
+finally:
+    billing._prompt_tokens = _orig_pt
+check("meta._input_token_total is billing._prompt_tokens (one definition)", shared == 4242, shared)
+check("meta._input_token_total is still None with no usage", meta._input_token_total(None) is None)
+
+import contextlib
+import io
+import re
+
+import ab_analyze
+import analyze_churn
+import analyze_tools
+
+
+def _corpus(name, files):
+    root = tempfile.mkdtemp(prefix=f"haiku55_{name}_")
+    d = os.path.join(root, "sess-1")
+    os.makedirs(d)
+    for fname, obj in files.items():
+        with open(os.path.join(d, fname), "w") as fh:
+            json.dump(obj, fh)
+    return root
+
+
+def _run_main(mod, argv):
+    old, out = sys.argv, io.StringIO()
+    sys.argv = [mod.__file__, *argv]
+    try:
+        with contextlib.redirect_stdout(out):
+            mod.main()
+    finally:
+        sys.argv = old
+    return out.getvalue()
+
+
+_AB_LONG = {"input_tokens": 2_000, "output_tokens": 500, "cache_read_input_tokens": 99_000}
+for toks, rates, label in ((_AB_LONG, LONG, "long"),
+                           ({**_AB_LONG, "cache_read_input_tokens": 98_000}, SHORT, "short")):
+    arm = ab_analyze._scan_arm([Path(_corpus("ab", {"001-r.response.json": {
+        "status_code": 200, "role": "parent",
+        "billing": {"billable": True, "endpoint": "messages", "model": H,
+                    "tokens": toks, "est_usd": None}}})) / "sess-1"])
+    want = expect(rates, inp=toks["input_tokens"], out=500, cr=toks["cache_read_input_tokens"])
+    check(f"ab_analyze re-prices a haiku-5-5 receipt without est_usd at the {label} tier",
+          arm["tot"]["unpriced"] == 0 and close(arm["tot"]["est_usd"], want), arm["tot"])
+
+_DEAD_TOOL = {"name": "Dead", "description": "d" * 280_000,
+              "input_schema": {"type": "object", "properties": {}}}
+_DEAD_TOK = int(len(json.dumps(_DEAD_TOOL)) / analyze_tools.CHARS_PER_TOK)
+_tool_files = {}
+for i in range(3):
+    _tool_files[f"00{i}-r.request.json"] = {"summary": {"role": "parent"},
+                                            "body": {"model": H, "tools": [_DEAD_TOOL],
+                                                     "messages": [{"role": "user", "content": "go"}]}}
+    _tool_files[f"00{i}-r.response.json"] = {"status_code": 200, "meta": {"tool_uses": []},
+                                             "billing": {"model": H, "tokens": {
+                                                 "input_tokens": 1_000,
+                                                 "cache_read_input_tokens": 120_000 if i else 20_000}}}
+out = _run_main(analyze_tools, [_corpus("tools", _tool_files)])
+m = re.search(r"of which deadweight ~\$([0-9.]+)", out)
+want = round(_DEAD_TOK * (SHORT["cr"] + 2 * LONG["cr"]) / 1e6, 4)
+check("analyze_tools prices each request's deadweight at that request's haiku-5-5 tier",
+      m is not None and float(m.group(1)) == want and "UNPRICED" not in out, (m and m.group(1), want))
+
+_READ_BODY = "r" * 400_000
+_ACK = "The file /b.py has been updated successfully. " + "k" * 40_000
+_churn_req = {"summary": {"role": "parent", "session_id": "sess-churn"},
+              "body": {"model": H, "tools": [{"name": "Read"}],
+                       "messages": [
+                           {"role": "user", "content": "go"},
+                           {"role": "assistant", "content": [
+                               {"type": "tool_use", "id": "r1", "name": "Read",
+                                "input": {"file_path": "/a.py"}},
+                               {"type": "tool_use", "id": "e1", "name": "Edit",
+                                "input": {"file_path": "/b.py", "old_string": "x", "new_string": "y"}}]},
+                           {"role": "user", "content": [
+                               {"type": "tool_result", "tool_use_id": "r1", "content": _READ_BODY},
+                               {"type": "tool_result", "tool_use_id": "e1", "content": _ACK}]}]}}
+for cr, rates, label in ((120_000, LONG, "long"), (20_000, SHORT, "short")):
+    out = _run_main(analyze_churn, [_corpus("churn", {
+        "001-r.request.json": _churn_req,
+        "001-r.response.json": {"status_code": 200, "billing": {"model": H, "tokens": {
+            "input_tokens": 1_000, "cache_read_input_tokens": cr}}}})])
+    bet = re.search(r"BET ceiling \(abandoned\)\s*:\s*[0-9,]+ tok\s*= ~\$([0-9.]+) cached \.\. \$([0-9.]+)", out)
+    tok = len(_READ_BODY) // analyze_churn.CHARS_PER_TOK
+    check(f"analyze_churn prices a haiku-5-5 session's read churn at the {label} tier",
+          bet is not None and float(bet.group(1)) == round(tok * rates["cr"] / 1e6, 4)
+          and float(bet.group(2)) == round(tok * rates["in"] / 1e6, 4), bet and bet.groups())
+    ack = re.search(r"cold re-carry\): ~\$([0-9.]+) cached \.\. \$([0-9.]+)", out)
+    atok = len(_ACK) // analyze_churn.CHARS_PER_TOK
+    check(f"analyze_churn prices a haiku-5-5 snapshot's ack carriage at the {label} tier",
+          ack is not None and float(ack.group(1)) == round(atok * rates["cr"] / 1e6, 4)
+          and float(ack.group(2)) == round(atok * rates["in"] / 1e6, 4), ack and ack.groups())
 
 print(f"\n{len(FAILS)} failure(s)")
 sys.exit(1 if FAILS else 0)

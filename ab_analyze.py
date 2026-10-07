@@ -39,20 +39,6 @@ import time
 from collections import defaultdict
 from pathlib import Path
 
-# Mirror of billing.PRICES (USD per 1M tok). Longest-prefix match. The proxy
-# already stamped est_usd per request; we re-price only as a fallback when a
-# capture is missing est_usd (e.g. an old/partial record) — and we FLAG it.
-PRICES = {
-    "claude-fable-5":  {"in": 10.0, "out": 50.0, "cw5": 12.5,  "cw1": 20.0, "cr": 1.00},
-    "claude-opus-4-5": {"in": 5.0,  "out": 25.0, "cw5": 6.25,  "cw1": 10.0, "cr": 0.50},
-    "claude-opus-4-6": {"in": 5.0,  "out": 25.0, "cw5": 6.25,  "cw1": 10.0, "cr": 0.50},
-    "claude-opus-4-7": {"in": 5.0,  "out": 25.0, "cw5": 6.25,  "cw1": 10.0, "cr": 0.50},
-    "claude-opus-4-8": {"in": 5.0,  "out": 25.0, "cw5": 6.25,  "cw1": 10.0, "cr": 0.50},
-    "claude-opus-4":   {"in": 15.0, "out": 75.0, "cw5": 18.75, "cw1": 30.0, "cr": 1.50},
-    "claude-sonnet-4": {"in": 3.0,  "out": 15.0, "cw5": 3.75,  "cw1": 6.0,  "cr": 0.30},
-    "claude-haiku-4":  {"in": 1.0,  "out": 5.0,  "cw5": 1.25,  "cw1": 2.0,  "cr": 0.10},
-}
-
 # transform records on the request side -> a human label + how to size its effect
 TRANSFORM_KEYS = {
     "ws_omit": "wirescope omit/replace",
@@ -70,17 +56,15 @@ TRANSFORM_KEYS = {
 }
 
 
-def _price(model):
-    best = None
-    for pfx, p in PRICES.items():
-        if (model or "").startswith(pfx) and (best is None or len(pfx) > len(best[0])):
-            best = (pfx, p)
-    return best[1] if best else None
+def _billing():
+    from proxylab import billing
+    return billing
 
 
-def _est_from_tokens(model, t):
+def _est_from_tokens(model, t, tokens):
     """Fallback pricing when a capture lacks est_usd. Returns (usd, priced?)."""
-    p = _price(model)
+    billing = _billing()
+    p = billing._price_for(model, prompt_tokens=billing._prompt_tokens(tokens))
     if not p:
         return 0.0, False
     cw5 = t["cw5"] or 0
@@ -89,7 +73,8 @@ def _est_from_tokens(model, t):
     if not cw5 and not cw1 and flat:      # no TTL split -> price flat at 5m
         cw5 = flat
     usd = ((t["in"] or 0) * p["in"] + (t["out"] or 0) * p["out"]
-           + (t["cr"] or 0) * p["cr"] + cw5 * p["cw5"] + cw1 * p["cw1"]) / 1e6
+           + (t["cr"] or 0) * p["cache_read"] + cw5 * p["cache_write_5m"]
+           + cw1 * p["cache_write_1h"]) / 1e6
     return usd, True
 
 
@@ -189,7 +174,7 @@ def _scan_arm(dirs):
             est = bill.get("est_usd")
             priced = est is not None and not bill.get("unpriced")
             if not priced:
-                est, ok = _est_from_tokens(model, t)
+                est, ok = _est_from_tokens(model, t, tk)
                 priced = ok
             meta = resp.get("meta") or {}
             is_turn = meta.get("stop_reason") == "end_turn"
@@ -309,7 +294,7 @@ def main():
     print(f"#   {b_label}: {b_dir}  ({nb} sessions, models {B['models']})")
     if A["tot"]["unpriced"] or B["tot"]["unpriced"]:
         print(f"#   ! UNPRICED requests: {a_label}={A['tot']['unpriced']} "
-              f"{b_label}={B['tot']['unpriced']} (est_$ is a FLOOR — add the model to PRICES)")
+              f"{b_label}={B['tot']['unpriced']} (est_$ is a FLOOR — add the model to proxylab/billing.py PRICES)")
     if na != nb:
         print(f"#   ! arms have different session counts ({na} vs {nb}); "
               f"see the per-session means below for a fair compare")

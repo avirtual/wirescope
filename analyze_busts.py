@@ -159,7 +159,8 @@ def price_bust(t, receipt, billing):
     b = receipt.get("billing") or {}
     model = b.get("model")
     tok = b.get("tokens") or {}
-    rates = billing._price_for(model, speed=tok.get("speed"))
+    rates = billing._price_for(model, speed=tok.get("speed"),
+                               prompt_tokens=billing._prompt_tokens(tok))
     if not rates:
         return None, None, None
     w1 = tok.get("cache_write_1h_tokens") or 0
@@ -345,7 +346,8 @@ def scan_pings(logs, since_days, only_session, report, billing):
             bill = rc.get("billing") or {}
             t = bill.get("tokens") or {}
             model = bill.get("model") or (summ or {}).get("model")
-            rates = billing._price_for(model) if model else None
+            rates = (billing._price_for(model, prompt_tokens=billing._prompt_tokens(t))
+                     if model else None)
             rd = t.get("cache_read_input_tokens") or 0
             inp = t.get("input_tokens") or 0
             w5 = t.get("cache_write_5m_tokens") or 0
