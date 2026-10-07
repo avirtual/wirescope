@@ -99,8 +99,7 @@ def _bootstrap_state(config_dir=None):
 # first tick after expiry: wire-probed 2026-09-07, a CLI turn with 2h20m left on
 # the token did NOT refresh it, so pre-expiry firing buys nothing)
 # spend the existing bootstrap turn. Unconditional on purpose (~3 haiku turns a
-# day, ~$0.04 each — the one-shot still carries a ~20k-tok system prompt;
-# gating on "anyone holding" would couple this to consumer state the proxy
+# day; gating on "anyone holding" would couple this to consumer state the proxy
 # can't see). Bounded by the same budget/cooldown as the reactive
 # path. Success = expiresAt moved forward on re-read; a lapsed token that no
 # spawn moves is surfaced as `stalled` (refresh token dead → real login needed).
