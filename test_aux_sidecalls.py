@@ -6,6 +6,7 @@ import socket
 import sys
 import tempfile
 import threading
+import time
 
 STUB_SEEN = []
 
@@ -160,6 +161,10 @@ trailing = {**SUMMARY, "messages": SUMMARY["messages"] + [
     {"role": "system", "content": "SubagentStart hook additional context: ok"}]}
 check("agent-summary followed by a trailing system message: agent_summary",
       meta_mod._transient_kind(trailing) == "agent_summary")
+hinted = json.loads(json.dumps(SUMMARY))
+hinted["messages"][-1]["content"].append({"type": "text", "text": "<hints>\nprefer rg\n</hints>"})
+check("agent-summary with a trailing hint text block and no header: agent_summary",
+      meta_mod._transient_kind(hinted) == "agent_summary")
 check("the same subagent history without the summary block: a turn",
       meta_mod._transient_kind(SUB_TURN, request_class="subagent") is None)
 check("unknown-shape request with the auxiliary header: auxiliary",
@@ -190,9 +195,13 @@ def post(b, extra=None):
     return r
 
 
-def newest(suffix):
+def newest_path(suffix):
     files = sorted(writer_mod.Path(LOG_DIR).rglob(f"*{suffix}"), key=lambda p: int(p.name.split("-")[0]))
-    return json.loads(files[-1].read_text())
+    return files[-1]
+
+
+def newest(suffix):
+    return json.loads(newest_path(suffix).read_text())
 
 
 def stashed():
@@ -286,6 +295,7 @@ body_before = meta_mod._subagent_request(SID, AID)["obj"]
 usd_before = billing_mod._SESSION_TOTALS[SID]["by_line"][AID]["est_usd"]
 reqs_before = billing_mod._SESSION_TOTALS[SID]["by_line"][AID]["requests"]
 turns_before = turns()
+meta_mod._SUBAGENTS[SID][AID]["last_seen"] = time.time() - 1000
 
 post(SUMMARY, HDR["agent_summary"])
 summ = newest(".request.json")["summary"]
@@ -308,6 +318,26 @@ st = c.get(f"/_status?session={SID}").json()
 row = [s for s in st["sessions"][0]["sub_agents"] if s["key"] == AID][0]
 check("/_status sub_agents[]: agent_type + est_usd including the summary call",
       row["agent_type"] == "general-purpose" and row["est_usd"] == round(line["est_usd"], 6), row)
+check("agent-summary call: advances its instance's last_active_s",
+      row["last_active_s"] is not None and row["last_active_s"] < 500, row.get("last_active_s"))
+rep_row = [a for a in c.get(f"/_report?session={SID}").json()["scope"]["agents"]
+           if a["agent_id"] == AID][0]
+split_row = [ln for ln in report_mod.line_split(report_mod._bust_scan(SID))["lines"]
+             if ln["key"] == AID][0]
+check("request count agrees across sub_agents[], line_split and scope.agents[]",
+      row["requests"] == split_row["requests"] == rep_row["requests"] == 1,
+      (row["requests"], split_row["requests"], rep_row["requests"]))
+check("line_split and scope.agents[] cost includes the summary call",
+      abs(split_row["est_usd"] - line["est_usd"]) < 1e-6
+      and abs(rep_row["est_usd"] - line["est_usd"]) < 1e-6 and line["est_usd"] > usd_before,
+      (split_row["est_usd"], rep_row["est_usd"], line["est_usd"]))
+split = report_mod.line_split(report_mod._bust_scan(SID))
+check("line_split total requests equal the sum of its rows",
+      split["requests"] == sum(ln["requests"] for ln in split["lines"])
+      + split["classifier"]["requests"] + split["keepwarm"]["requests"], split)
+check("_capture_scan: the agent-summary call is not a tool-evaluable turn for its subagent",
+      status_mod._capture_scan(SID)[0][AID]["evaluable_turns"] == 1,
+      status_mod._capture_scan(SID)[0].get(AID))
 pairs = report_mod._bust_scan(SID)
 sp = [p for p in pairs if (p["summary"] or {}).get("sidecall") == "agent_summary"]
 check("agent-summary call: kept out of the bust lineage",
@@ -325,6 +355,35 @@ check("subagent turn with no class/type headers: behaves as before",
       and meta_mod._SUBAGENTS[SID][AID]["requests"] == 2
       and meta_mod._subagent_request(SID, AID)["obj"]["messages"][-1]["content"] == "next", summ)
 check("agent_type is sticky once seen", meta_mod._SUBAGENTS[SID][AID]["agent_type"] == "general-purpose")
+
+print("[main-line agent_summary]")
+FORK_SYS = [{"type": "text", "text": "x-anthropic-billing-header: cc_version=9.9.9.fff; cc_entrypoint=cli;"},
+            {"type": "text", "text": "You are Claude Code, Anthropic's official CLI for Claude."}]
+FORK_TOOLS = TOOLS + [{"name": "Read", "description": "Read tool.",
+                       "input_schema": {"type": "object", "properties": {}}}]
+fork_turn = {**main_turn("fork parent"), "system": FORK_SYS, "tools": FORK_TOOLS}
+post(fork_turn)
+fork_turn_path = newest_path(".request.json")
+fork_summary = {**fork_turn, "system": [
+    {"type": "text", "text": FORK_SYS[0]["text"] + " cc_is_subagent=true;"}, FORK_SYS[1]],
+    "messages": fork_turn["messages"] + [
+        {"role": "assistant", "content": "working"},
+        {"role": "user", "content": [SUMMARY["messages"][-1]["content"][-1]]}]}
+post(fork_summary, HDR["agent_summary"])
+fs_path = newest_path(".request.json")
+fs_summ = json.loads(fs_path.read_text())["summary"]
+check("fork-path agent-summary call: classified parent, sidecall agent_summary",
+      fs_summ["role"] == "parent" and fs_summ["sidecall"] == "agent_summary", fs_summ)
+series = report_mod.bust_series(SID, detail=True)
+stems = {t["stem"] for t in series["transitions"]} | {t["from_stem"] for t in series["transitions"]}
+check("fork-path agent-summary call: excluded from bust_series",
+      fs_path.name[:-len(".request.json")] not in stems
+      and fork_turn_path.name[:-len(".request.json")] in stems, sorted(stems))
+check("/_session&turn= navigator: a main-line agent_summary with tools and history is not a real call",
+      fs_summ["n_tools"] > 1 and fs_summ["n_messages"] > 1 and not lp.views._is_real_call(fs_summ),
+      fs_summ)
+check("/_session&turn= navigator: the call ordinals skip the main-line agent_summary",
+      str(fs_path) not in {str(k["path"]) for k in lp.views._call_ordinals(SID)["calls"]})
 
 print()
 print(f"{len(FAILS)} failure(s)" if FAILS else "all ok")

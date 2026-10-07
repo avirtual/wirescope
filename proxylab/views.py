@@ -831,7 +831,7 @@ def _is_real_call(summ):
     """Does this captured request represent a REAL main-line API call whose
     payload is part of the session's growing conversation?
 
-    Excludes two populations that would otherwise shift every ordinal after
+    Excludes populations that would otherwise shift every ordinal after
     them:
       * SUBAGENT lines — they share the parent's session_id but carry their own
         private message array (see meta.py's main-line identity guard).
@@ -846,6 +846,8 @@ def _is_real_call(summ):
 
     Reads ONLY the capture's tail `summary` (report._tail_summary) — no body."""
     if (summ or {}).get("role") not in ("parent", "unknown", None):
+        return False
+    if summ.get("sidecall"):
         return False
     return not ((summ.get("n_tools") or 0) <= 1
                 and (summ.get("n_messages") or 0) <= 1)

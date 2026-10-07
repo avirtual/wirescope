@@ -978,7 +978,8 @@ def _scope(pairs):
                                  "agent_id": summ.get("agent_id"),
                                  "model": p["model"], "requests": 0,
                                  "est_usd": 0.0})
-        e["requests"] += 1
+        if k == "main" or not summ.get("sidecall"):
+            e["requests"] += 1
         # per-line cost share (exact: summed per-request billing blocks), so a
         # COLD session's "where did the money go" split survives on disk — the
         # offline twin of the live by_line bucket /_status carries.
@@ -1758,12 +1759,14 @@ def line_split(scan):
                                              "agent_id": summ.get("agent_id"),
                                              "model": None, "requests": 0,
                                              "est_usd": 0.0})
-        b["requests"] += 1
+        if kind or p["line"] == "main" or not summ.get("sidecall"):
+            b["requests"] += 1
         b["est_usd"] += usd
         b["model"] = p.get("model") or b["model"]
     for b in (*lines.values(), *side.values()):
         b["est_usd"] = round(b["est_usd"], 6)
-    return {"lines": list(lines.values()), **side, "requests": len(scan),
+    return {"lines": list(lines.values()), **side,
+            "requests": sum(b["requests"] for b in (*lines.values(), *side.values())),
             "est_usd": round(total, 6)}
 
 

@@ -1403,7 +1403,7 @@ def _capture_scan(session, since_ts=None, _only_stems=None):
                     receipt = (False, [])
             return receipt
 
-        if summ.get("n_tools") or 0:       # no tools loaded => not a use-chance
+        if (summ.get("n_tools") or 0) and not summ.get("sidecall"):
             g = tools.setdefault(key, {"evaluable_turns": 0,
                                        "by_tool": collections.Counter()})
             ok, called = _resp()
