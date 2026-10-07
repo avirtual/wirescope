@@ -182,7 +182,7 @@ Anthropic sessions:
       "refusal": false,                     // server-side classifier block; model never ran
       "turn_end": true,
       "role": "parent",                     // proxy's request classification: parent | sub | title | unknown…
-      "title_call": false,                  // the CLI's title-generator side-call
+      "title_call": false,                  // true for EVERY side-call (title, probe, classifier, agent_summary, auxiliary), not only the title generator
       "request_class": "main",              // x-claude-code-request-class header, null when absent
       "agent_type": null,                   // x-claude-code-agent-type header (subagents), null when absent
       "text": "…full assistant text…",

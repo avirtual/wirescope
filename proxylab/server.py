@@ -1848,6 +1848,7 @@ async def handler(request: Request) -> Response:
             meta_mod._capture_session_meta(session_id, obj, model,
                                            agent=(agent if m else None),
                                            role=role, side_call=side_call,
+                                           sidecall=sidecall_kind,
                                            agent_id=agent_id,
                                            display_name=ws_display_name,
                                            agent_type=agent_type)

@@ -290,9 +290,8 @@ def _is_agent_summary_call(obj):
     blocks = c if isinstance(c, list) else [{"type": "text", "text": c}]
     texts = [b.get("text") for b in blocks
              if isinstance(b, dict) and b.get("type") == "text"]
-    t = texts[-1] if texts else None
-    return (isinstance(t, str) and t.startswith(_AGENT_SUMMARY_OPENER)
-            and t.rstrip().endswith(_AGENT_SUMMARY_CLOSER))
+    return any(isinstance(t, str) and t.startswith(_AGENT_SUMMARY_OPENER)
+               and t.rstrip().endswith(_AGENT_SUMMARY_CLOSER) for t in texts)
 
 
 def _transient_kind(obj, request_class=None):
@@ -405,6 +404,12 @@ def _note_subagent(session_id, role, model, now=None, obj=None, agent_id=None,
             "obj": obj, "ts": now, "needs_auth": False}
 
 
+def _touch_subagent(session_id, key, now=None):
+    e = _SUBAGENTS.get(session_id, {}).get(key)
+    if e is not None:
+        e["last_seen"] = now or time.time()
+
+
 def _subagent_request(session_id, key):
     """The latest captured request entry for one subagent instance, or None.
     `key` is the instance key (agent-id or role) used by /_session."""
@@ -448,7 +453,7 @@ def _subagent_request_objs(session_id):
 
 def _capture_session_meta(session_id, obj, model, agent=None, role=None,
                           side_call=False, agent_id=None, display_name=None,
-                          agent_type=None):
+                          agent_type=None, sidecall=None):
     """Per-request meta hook (handler, post-parse). The MAIN LINE (the parent
     agent, role parent/unknown, not a side-call) owns the durable
     identity row: it bumps last_seen + model and hunts the cwd. A SUBAGENT turn
@@ -470,6 +475,8 @@ def _capture_session_meta(session_id, obj, model, agent=None, role=None,
         if not side_call and writer_mod._is_subagent_role(role):
             _note_subagent(session_id, role, model, obj=obj, agent_id=agent_id,
                            display_name=display_name, agent_type=agent_type)
+        elif sidecall == "agent_summary" and writer_mod._is_subagent_role(role):
+            _touch_subagent(session_id, agent_id or role)
         # last_seen only (model/cwd left untouched -> COALESCE keeps the parent's)
         writer_mod._enqueue_meta(session_id, agent=agent)
         return
