@@ -316,10 +316,11 @@ def _cost_decomposition(pairs):
     last_ts = None                       # ts of previous MAIN turn (idle gap)
     misses = []                          # [{where, suspected_cause, usd, tokens}]
     miss_by_cause = collections.Counter()
+    miss_read_equiv = 0.0
 
     for p in pairs:
         t, model = p["tokens"], p["model"]
-        rates = billing_mod._price_for(model)
+        rates = billing_mod._price_for(model, prompt_tokens=billing_mod._prompt_tokens(t))
         if not rates:
             continue                     # unpriced (codex/unknown) — totals guard
         cr = t.get("cache_read_input_tokens") or 0
@@ -355,6 +356,7 @@ def _cost_decomposition(pairs):
             where = "preamble" if (sysseg and sysseg in warm_segs) else "conversation"
             buckets["cache_write_rewrite"] += write_usd
             bucket_tokens["cache_write_rewrite"] += write_tok
+            miss_read_equiv += _usd(write_tok, rates["cache_read"])
             misses.append({"line": "main", "where": where, "usd": round(write_usd, 6),
                            "tokens": write_tok, "suspected_cause": cause,
                            "idle_gap_s": round(gap, 1) if gap is not None else None})
@@ -385,7 +387,7 @@ def _cost_decomposition(pairs):
                  if misses else None,
         "events": misses[:20],            # localised, capped
     }
-    return {"total_usd": round(total, 6), "by_bucket": by_bucket}, miss_summary
+    return {"total_usd": round(total, 6), "by_bucket": by_bucket}, miss_summary, miss_read_equiv
 
 
 # ---------------------------------------------------------------------------
@@ -462,8 +464,16 @@ def _line_rates(pairs, line):
         if p["line"] == line and p["model"]:
             r = billing_mod._price_for(p["model"])
             if r:
-                return r, p["model"]
+                return _line_mean_rates(pairs, line, p["model"], r), p["model"]
     return None, None
+
+
+def _line_mean_rates(pairs, line, model, base):
+    per = [billing_mod._price_for(model, prompt_tokens=billing_mod._prompt_tokens(q["tokens"]))
+           for q in pairs if q["line"] == line and q["model"] == model]
+    if all(r is base for r in per):
+        return base
+    return {k: sum(r[k] for r in per) / len(per) for k in base}
 
 
 def _line_write_key(pairs, line):
@@ -1069,10 +1079,10 @@ def _series(pairs):
     for p in pairs:
         if p["line"] != "main":
             continue
-        rates = billing_mod._price_for(p["model"])
+        t = p["tokens"]
+        rates = billing_mod._price_for(p["model"], prompt_tokens=billing_mod._prompt_tokens(t))
         if not rates:
             continue
-        t = p["tokens"]
         cr = t.get("cache_read_input_tokens") or 0
         w5 = t.get("cache_write_5m_tokens") or 0
         w1 = t.get("cache_write_1h_tokens") or 0
@@ -1767,7 +1777,7 @@ def session_report(session, detail=False):
     util, skutil = status_mod._capture_scan(session)
     scope = _scope(pairs)
     totals = _totals(pairs)
-    cost, misses = _cost_decomposition(pairs)
+    cost, misses, miss_read_equiv = _cost_decomposition(pairs)
     token_decomp, td_extra = _token_decomposition(pairs, util, skutil)
     attribution, hints = _tool_result_attribution(pairs)
     findings = _findings(pairs, util, skutil, td_extra, attribution, hints, misses)
@@ -1782,8 +1792,7 @@ def session_report(session, detail=False):
         lever = ("/warm-cache N (or POST /_hold) — keep the prefix warm across idle gaps"
                  if cause == "idle_gap_gt_ttl"
                  else "stabilise the prefix (relocate volatile env to tail — on by default)")
-        mrates, _ = _line_rates(pairs, "main")
-        read_equiv = _usd(misses["tokens"], mrates["cache_read"]) if mrates else 0.0
+        read_equiv = miss_read_equiv
         marginal = round(max(0.0, misses["usd"] - read_equiv), 6)
         findings.append({
             "id": "cache_misses", "category": "cache_misses", "line": "main",

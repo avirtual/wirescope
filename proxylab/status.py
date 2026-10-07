@@ -1095,7 +1095,7 @@ def _strip_thinking_panel(obj, scale, total):
     ratio = round(pb_ch / pt_ch, 2)
     mbr = transforms_mod.STRIP_THINK_MAX_BODY_RATIO
     prior_tok = round((pt_ch // _CHARS_PER_TOK) * scale)
-    p = billing_mod._price_for(obj.get("model"))
+    p = billing_mod._price_for(obj.get("model"), prompt_tokens=total)
     est_usd = round(prior_tok / 1e6 * p["cache_read"], 4) if p else None
     return {"prior_thinking_tokens": prior_tok,
             "current_thinking_tokens": round((cur_ch // _CHARS_PER_TOK) * scale),
@@ -1163,7 +1163,7 @@ def _strip_tool_errors_panel(obj, scale, total):
     if reclaim_ch <= 0:
         return None
     reclaim_tok = round((reclaim_ch // _CHARS_PER_TOK) * scale)
-    p = billing_mod._price_for(obj.get("model"))
+    p = billing_mod._price_for(obj.get("model"), prompt_tokens=total)
     est_usd = round(reclaim_tok / 1e6 * p["cache_read"], 4) if p else None
     return {"failed_calls": n_calls, "error_results": n_results,
             "failed_call_tokens": round((call_ch // _CHARS_PER_TOK) * scale),
@@ -1220,7 +1220,7 @@ def _strip_edit_acks_panel(obj, scale, total):
     if ack_ch <= 0:
         return None
     reclaim_tok = round((ack_ch // _CHARS_PER_TOK) * scale)
-    p = billing_mod._price_for(obj.get("model"))
+    p = billing_mod._price_for(obj.get("model"), prompt_tokens=total)
     est_usd = round(reclaim_tok / 1e6 * p["cache_read"], 4) if p else None
     return {"collapsed_acks": n_acks,
             "edit_ack_tokens": reclaim_tok,

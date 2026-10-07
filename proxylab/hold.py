@@ -56,7 +56,7 @@ WARMTH_HOLD_MAX_FAILURES = 2   # consecutive ping FAILURES (not declines) -> dis
 WARMTH_AUTH_BOOTSTRAP = os.environ.get(
     "WARMTH_AUTH_BOOTSTRAP", "1") not in ("0", "no", "off", "false")
 WARMTH_AUTH_BOOTSTRAP_MODEL = os.environ.get(
-    "WARMTH_AUTH_BOOTSTRAP_MODEL", "claude-haiku-4-5-20251001")
+    "WARMTH_AUTH_BOOTSTRAP_MODEL", "claude-haiku-5-5")
 _AUTH_BOOTSTRAP_MAX = int(os.environ.get("WARMTH_AUTH_BOOTSTRAP_MAX", "2"))
 _AUTH_BOOTSTRAP_COOLDOWN = int(os.environ.get("WARMTH_AUTH_BOOTSTRAP_COOLDOWN", "600"))
 # How long since the last spawn before the budget is considered a NEW outage.
