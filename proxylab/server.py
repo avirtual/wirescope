@@ -1464,7 +1464,7 @@ async def handler(request: Request) -> Response:
                 record["system_strip"] = strp
                 changed = True
             # WIRESCOPE [wirescope:omit ...]: strip author-opted-out context
-            # sections (# claudeMd / # userEmail) from messages[0]. Effective
+            # sections from messages[0]. Effective
             # targets merge body + spawn directives (per-agent + per-call opt-in).
             wso = transforms_mod._ws_omit(obj, agent_id=agent_id)
             if wso:

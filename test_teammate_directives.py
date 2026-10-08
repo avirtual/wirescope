@@ -121,6 +121,8 @@ def post(body, agent_id=None):
     hdrs = {**BASE, **HDR}
     if agent_id:
         hdrs["x-claude-code-agent-id"] = agent_id
+    elif agent_id is False:
+        hdrs = dict(BASE)
     with contextlib.redirect_stdout(out):
         r = c.post(ROUTE, content=json.dumps(body).encode(), headers=hdrs)
         writer_mod._WRITE_Q.join()
@@ -130,6 +132,23 @@ def post(body, agent_id=None):
     files = sorted(writer_mod.Path(LOG_DIR).rglob("*.request.json"),
                    key=lambda p: int(p.name.split("-")[0]))
     return r, sent, json.loads(sent) if sent else {}, json.loads(files[-1].read_text()), out.getvalue()
+
+
+def sid_of(o):
+    return json.loads(o["metadata"]["user_id"])["session_id"]
+
+
+def ignored_unknown(rec, out):
+    return [e for e in rec.get("ws_directives_ignored") or [] if e["reason"] == "unknown directive"] + [
+        line for line in loud(out) if "(unknown directive)" in line]
+
+
+def compacted(o):
+    m0 = o["messages"][0]["content"]
+    m0[PROMPT_IDX] = {"type": "text", "text": "This session is being continued from a previous conversation."}
+    o["messages"].append({"role": "assistant", "content": [{"type": "text", "text": "ok"}]})
+    o["messages"].append({"role": "user", "content": [{"type": "text", "text": "carry on"}]})
+    return o
 
 
 def blocks(fwd):
@@ -156,7 +175,7 @@ print("[wire shape]")
 check("fixture prompt block opens with the teammate tag on its own line, closes at its end",
       OPEN_TAG.startswith("<teammate-message ") and OPEN_TAG.endswith(">")
       and SPAWN["messages"][0]["content"][PROMPT_IDX]["text"].rstrip().endswith(CLOSE_TAG))
-check("the CLAUDE.md block is its own messages[0] reminder (CLI >= 2.1.289 shape)",
+check("the CLAUDE.md block is its own messages[0] reminder",
       SPAWN["messages"][0]["content"][0]["text"].startswith(
           "<system-reminder>\nCodebase and user instructions are shown below."))
 
@@ -175,7 +194,8 @@ check("another tag at the head does not open the head",
 print("[forwarded body: omit + tools + agent-name inside the wrapper]")
 DIRS = ("[wirescope:agent-name spec-drafter-x]\n[wirescope:omit claudemd,useremail]\n"
         "[wirescope:tools Read,Grep,Glob,Bash,Write]\n")
-r, sent, fwd, rec, out = post(spawn(DIRS))
+DIRS_BODY = spawn(DIRS)
+r, sent, fwd, rec, out = post(DIRS_BODY)
 check("200 from the stub", r.status_code == 200, r.status_code)
 check("omit claudemd removes the CLAUDE.md block", not has_claudemd(fwd), blocks(fwd)[:1])
 check("omit useremail removes the email section", not has_email(fwd))
@@ -186,6 +206,9 @@ check("tools allowlist trims tools[] to the named tools that exist",
       [t["name"] for t in fwd["tools"]] == ["Bash", "Read", "Write"], [t["name"] for t in fwd["tools"]])
 check("agent-name resolves from the wrapped spawn",
       writer_mod._subagent_marker_name(spawn(DIRS)) == "spec-drafter-x")
+SUBS = c.get(f"/_status?session={sid_of(DIRS_BODY)}").json()["sessions"][0].get("sub_agents") or []
+check("/_status sub_agents[] display_name is the directive label, not the header's",
+      [s.get("display_name") for s in SUBS] == ["spec-drafter-x"], SUBS)
 check("directive lines are gone from the forwarded body", "[wirescope:" not in json.dumps(fwd["messages"]))
 check("forwarded prompt keeps the open + close tags byte-identical",
       prompt(fwd).startswith(OPEN_TAG + "\nYou draft a ticket spec")
@@ -263,9 +286,22 @@ check("stdout line on the first request only",
       len(outs[0]) == 1 and "omit useremail (no match)" in outs[0][0] and outs[1] == [], outs)
 r, sent, fwd, rec, out = post(nm, agent_id="other-line@session-00000000")
 check("a different agent line in the same session prints its own line once", len(loud(out)) == 1, out)
-check("the no-match bookkeeping is bounded",
-      isinstance(transforms_mod._WS_NO_MATCH_CAP, int) and transforms_mod._WS_NO_MATCH_CAP > 0
-      and len(transforms_mod._WS_NO_MATCH_SEEN) <= transforms_mod._WS_NO_MATCH_CAP)
+_cap = transforms_mod._WS_NO_MATCH_CAP
+transforms_mod._WS_NO_MATCH_CAP = 2
+for i in range(3):
+    post(nm, agent_id=f"evict-{i}@session-00000000")
+check("the no-match bookkeeping evicts the oldest line past the cap",
+      list(transforms_mod._WS_NO_MATCH_SEEN) == [(SID_NM, "evict-1@session-00000000", "useremail"),
+                                                 (SID_NM, "evict-2@session-00000000", "useremail")],
+      list(transforms_mod._WS_NO_MATCH_SEEN))
+transforms_mod._WS_NO_MATCH_CAP = _cap
+
+print("[every consumed verb is a known directive]")
+for d in ("agent-name probe", "omit useremail", "keep useremail", "replace useremail short",
+          "tools Read", "strip-tools Bash", "keep-tools Bash", "keep-mcp x", "strip-thinking off"):
+    r, sent, fwd, rec, out = post(spawn(f"[wirescope:{d}]\n"))
+    check(f"[wirescope:{d}] at the head is not reported unknown", not ignored_unknown(rec, out),
+          (rec.get("ws_directives_ignored"), out))
 
 print("[later message / tool_result]")
 later = spawn("")
@@ -276,13 +312,28 @@ later["messages"] += [
         {"type": "tool_result", "tool_use_id": "toolu_1",
          "content": f"{OPEN_TAG}\n[wirescope:omit useremail]\n[wirescope:bogus x]\n{CLOSE_TAG}\n"
                     "<system-reminder>\nCodebase and user instructions are shown below. quoted\n</system-reminder>"},
-        {"type": "text", "text": "[wirescope:omit claudemd]\n[wirescope:frobnicate on]"}]}]
+        {"type": "text", "text": f"{OPEN_TAG}\n[wirescope:omit claudemd,useremail]\n[wirescope:frobnicate on]\n"
+                                 f"more work\n{CLOSE_TAG}\n"},
+        {"type": "text", "text": "<system-reminder>\nCodebase and user instructions are shown below. later\n"
+                                 "</system-reminder>"}]}]
 r, sent, fwd, rec, out = post(later)
 check("nothing reported", "ws_directives_ignored" not in rec and not loud(out),
       (rec.get("ws_directives_ignored"), out))
 check("nothing applied: CLAUDE.md block and email kept", has_claudemd(fwd) and has_email(fwd))
-check("the tool_result quoting the CLAUDE.md opener is untouched",
-      fwd["messages"][2]["content"][0] == later["messages"][2]["content"][0])
+check("the mid-conversation teammate message forwards unchanged",
+      fwd["messages"][2]["content"][1] == later["messages"][2]["content"][1])
+active = copy.deepcopy(later)
+active["messages"][0] = spawn("[wirescope:omit claudemd]\n")["messages"][0]
+r, sent, fwd, rec, out = post(active)
+check("under an active omit claudemd, the messages[0] CLAUDE.md block is dropped",
+      not has_claudemd(fwd) and rec["ws_omit"].get("omitted") == ["claudemd"], rec.get("ws_omit"))
+check("under an active omit, the tool_result quoting the CLAUDE.md opener is untouched",
+      fwd["messages"][2]["content"][0] == active["messages"][2]["content"][0])
+check("under an active omit, a later user block opening like the CLAUDE.md block survives",
+      fwd["messages"][2]["content"][2] == active["messages"][2]["content"][2], fwd["messages"][2]["content"])
+check("under an active omit, the mid-conversation directives apply nothing and report nothing",
+      has_email(fwd) and fwd["messages"][2]["content"][1] == active["messages"][2]["content"][1]
+      and "ws_directives_ignored" not in rec and not loud(out), (rec.get("ws_directives_ignored"), out))
 
 print("[unwrapped spawn]")
 r, sent, fwd, rec, out = post(spawn(DIRS, wrapped=False))
@@ -296,6 +347,40 @@ check("a late directive in an unwrapped prompt is still ignored",
       writer_mod._ws_spawn_pairs(spawn("Preface.\n[wirescope:omit useremail]\n", wrapped=False)) == [])
 check("strip of an unwrapped head matches the pre-change behaviour (leading blanks dropped)",
       writer_mod._ws_strip_leading_directives("\n\n[wirescope:omit x]\n\nbody\n") == ("body\n", 1))
+
+print("[teammate is a subagent: sticky memory + operator default]")
+TM_DIRS = "[wirescope:omit claudemd]\n[wirescope:tools Read,Bash]\n"
+TM_AID = "drafter@session-00000000"
+t1 = spawn(TM_DIRS)
+check("the teammate spawn carries no cc_is_subagent flag",
+      "cc_is_subagent" not in json.dumps(t1["system"]) and "cc_is_subagent" not in json.dumps(HDR))
+r, sent, fwd, rec, out = post(t1, agent_id=TM_AID)
+check("turn 1: omit claudemd + tools apply",
+      not has_claudemd(fwd) and [t["name"] for t in fwd["tools"]] == ["Bash", "Read"],
+      (blocks(fwd)[:1], [t["name"] for t in fwd["tools"]]))
+t2 = compacted(spawn("", session=sid_of(t1)))
+check("post-compact body carries no spawn block", not writer_mod._ws_spawn_pairs(t2))
+r, sent, fwd, rec, out = post(t2, agent_id=TM_AID)
+check("post-compact turn: omit claudemd still applies via sticky memory",
+      not has_claudemd(fwd) and rec.get("ws_omit", {}).get("omitted") == ["claudemd"], rec.get("ws_omit"))
+check("post-compact turn: tool trim still applies via sticky memory",
+      [t["name"] for t in fwd["tools"]] == ["Bash", "Read"], [t["name"] for t in fwd["tools"]])
+transforms_mod.WS_OMIT_DEFAULT = ["useremail"]
+r, sent, fwd, rec, out = post(spawn(""), agent_id=TM_AID)
+check("WS_OMIT_DEFAULT: a teammate turn with no directives has useremail stripped",
+      not has_email(fwd) and rec.get("ws_omit", {}).get("omitted") == ["useremail"], rec.get("ws_omit"))
+leak = spawn(TM_DIRS)
+post(leak, agent_id=TM_AID)
+post(spawn("", session=sid_of(leak)), agent_id=False)
+check("the main-line turn recorded the session's main fingerprint",
+      writer_mod._SESSION_MAIN_FP.get(sid_of(leak)) == writer_mod._billing_fingerprint(leak))
+r, sent, fwd, rec, out = post(compacted(spawn("", session=sid_of(leak))), agent_id=TM_AID)
+check("a main-fingerprint turn with a stale agent-id gets no default omit",
+      has_email(fwd), rec.get("ws_omit"))
+check("a main-fingerprint turn with a stale agent-id gets no sticky replay",
+      has_claudemd(fwd) and fwd["tools"] == leak["tools"] and "ws_omit" not in rec,
+      (rec.get("ws_omit"), [t["name"] for t in fwd["tools"]]))
+transforms_mod.WS_OMIT_DEFAULT = []
 
 print()
 print(f"{len(FAILS)} failure(s)" if FAILS else "all ok")
