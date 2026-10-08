@@ -348,7 +348,7 @@ check("a late directive in an unwrapped prompt is still ignored",
 check("strip of an unwrapped head matches the pre-change behaviour (leading blanks dropped)",
       writer_mod._ws_strip_leading_directives("\n\n[wirescope:omit x]\n\nbody\n") == ("body\n", 1))
 
-print("[teammate is a subagent: sticky memory + operator default]")
+print("[teammate is a subagent: operator default]")
 TM_DIRS = "[wirescope:omit claudemd]\n[wirescope:tools Read,Bash]\n"
 TM_AID = "drafter@session-00000000"
 t1 = spawn(TM_DIRS)
@@ -361,15 +361,51 @@ check("turn 1: omit claudemd + tools apply",
 t2 = compacted(spawn("", session=sid_of(t1)))
 check("post-compact body carries no spawn block", not writer_mod._ws_spawn_pairs(t2))
 r, sent, fwd, rec, out = post(t2, agent_id=TM_AID)
-check("post-compact turn: omit claudemd still applies via sticky memory",
+check("a wrapped spawn's directives are not remembered for a later unwrapped turn",
+      has_claudemd(fwd) and fwd["tools"] == t2["tools"] and "ws_omit" not in rec,
+      (rec.get("ws_omit"), [t["name"] for t in fwd["tools"]]))
+
+print("[teammate-wrapped spawn directives are final]")
+RS_AID = "respawned@session-00000000"
+first = spawn("[wirescope:tools Read]\n")
+r, sent, fwd, rec, out = post(first, agent_id=RS_AID)
+check("a wrapped teammate turn with directives applies them",
+      [t["name"] for t in fwd["tools"]] == ["Read"], [t["name"] for t in fwd["tools"]])
+second = spawn("", session=sid_of(first))
+check("the same-name respawn carries the first instance's fingerprint",
+      writer_mod._billing_fingerprint(second) == writer_mod._billing_fingerprint(first))
+r, sent, fwd, rec, out = post(second, agent_id=RS_AID)
+check("a same-name wrapped respawn with no directives forwards the full tools[]",
+      fwd["tools"] == second["tools"], [t["name"] for t in fwd["tools"]])
+
+
+def task_sub(directives, session=None):
+    o = spawn(directives, session=session, wrapped=False)
+    o["system"][0]["text"] += " cc_is_subagent=true;"
+    return o
+
+
+TASK_AID = "a1b2c3d4e5f60718"
+ts1 = task_sub(TM_DIRS)
+r, sent, fwd, rec, out = post(ts1, agent_id=TASK_AID)
+check("CLI Task subagent turn 1: omit claudemd + tools apply",
+      not has_claudemd(fwd) and [t["name"] for t in fwd["tools"]] == ["Bash", "Read"],
+      [t["name"] for t in fwd["tools"]])
+ts2 = task_sub("", session=sid_of(ts1))
+check("CLI Task continuation is unwrapped, directive-less, same fingerprint",
+      writer_mod._billing_is_subagent(ts2) and not writer_mod._ws_spawn_pairs(ts2)
+      and writer_mod._billing_fingerprint(ts2) == writer_mod._billing_fingerprint(ts1))
+r, sent, fwd, rec, out = post(ts2, agent_id=TASK_AID)
+check("CLI Task subagent: same-fingerprint directive-less turn replays omit claudemd",
       not has_claudemd(fwd) and rec.get("ws_omit", {}).get("omitted") == ["claudemd"], rec.get("ws_omit"))
-check("post-compact turn: tool trim still applies via sticky memory",
+check("CLI Task subagent: same-fingerprint directive-less turn replays the tool trim",
       [t["name"] for t in fwd["tools"]] == ["Bash", "Read"], [t["name"] for t in fwd["tools"]])
+
 transforms_mod.WS_OMIT_DEFAULT = ["useremail"]
 r, sent, fwd, rec, out = post(spawn(""), agent_id=TM_AID)
 check("WS_OMIT_DEFAULT: a teammate turn with no directives has useremail stripped",
       not has_email(fwd) and rec.get("ws_omit", {}).get("omitted") == ["useremail"], rec.get("ws_omit"))
-leak = spawn(TM_DIRS)
+leak = spawn(TM_DIRS, wrapped=False)
 post(leak, agent_id=TM_AID)
 post(spawn("", session=sid_of(leak)), agent_id=False)
 check("the main-line turn recorded the session's main fingerprint",
