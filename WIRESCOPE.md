@@ -44,8 +44,9 @@ Written at the **strict head of the spawn's prompt** — i.e. as the leading lin
 This makes behavior a property of the *call*, so you can apply `omit`/`keep` to **any agent unmodified, including built-ins** (Plan/Explore/general-purpose) you cannot edit — avoiding the override-trap where overriding a built-in turns it custom and re-adds `CLAUDE.md`.
 
 The proxy reads spawn directives from `messages[0]` only, and only at the strict head of the **spawn-prompt block** — the first `messages[0]` text block that is *not* a `<system-reminder>`.
-(In practice `messages[0]` is: `<system-reminder>` (claudeMd/userEmail), `<system-reminder>` (env/date), then the prompt — so "the prompt" is the third block, not the first.)
+(In practice `messages[0]` is several `<system-reminder>` blocks (CLAUDE.md, userEmail, env/date), then the prompt — so "the prompt" is not the first block.)
 Only a leading run of pure `[wirescope:...]` lines is honored; parsing stops at the first non-directive line.
+**Agent-team teammates:** the CLI wraps a teammate's spawn prompt in a `<teammate-message teammate_id="…" summary="…">` line. When the spawn-prompt block's first non-blank line is that opening tag (matched on the tag name, any attributes), the head starts on the line after it. The directive lines are stripped from inside the wrapper; the open and close tags are forwarded byte-identical. Only the spawn block counts: a `<teammate-message>` arriving later in the conversation is content.
 So lead the prompt with the directive:
 
 ```
@@ -55,6 +56,13 @@ So lead the prompt with the directive:
 
 **Why this is safe.** The spawn-prompt head is fixed at dispatch; nothing downstream can inject into it, and a `[wirescope:...]` that appears *later* in the prompt (or anywhere in message content) is **not** a directive and is left untouched.
 **Residual trust:** the spawner must not place untrusted data as the literal leading token of the prompt — the same trust already given to a body-directive author, moved to dispatch time.
+
+**An ignored directive is loud.** When a request carries a directive that does nothing, the proxy prints one stdout line per request, `[wirescope] directive ignored #<seq> <agent>: <directive> (<reason>); …`, and records the same list on the capture as `ws_directives_ignored: [{directive, reason}]` (key absent when the list is empty). Reasons:
+- `not at head` — a whole-line `[wirescope:...]` in the spawn-prompt block after a non-directive line;
+- `unknown directive` — a head directive whose verb the proxy does not know;
+- `no match` — an `omit`/`replace` whose target matched nothing on the wire (the same targets as `ws_omit.missed`). This one prints at most once per (session, agent line, target) per process, since a legitimately absent section repeats on every request; it is still recorded on every request.
+
+It is a report only: nothing forwarded changes because of it. Only `messages[0]`'s spawn block is scanned, never a later message or a `tool_result`.
 
 **Persistence (sticky per instance).** The spawn directive is at the head of `messages[0]` only on the subagent's **first** turn; on a continuation turn `messages[0]` is a follow-up / `<local-command-caveat>` / compaction summary, so the directive is no longer visible there.
 The proxy therefore **remembers** the resolved spawn directives per instance — keyed by the `x-claude-code-agent-id` header (present iff subagent, stable across that instance's turns) — and **re-applies** them on every later turn of the same instance, so an `omit`/`replace`/`keep` declared at spawn holds for the life of the subagent (not just turn 1).
@@ -99,8 +107,8 @@ Strip the named context sections from the **first user message** (`messages[0]`)
 - **No-op + logged if the section isn't found** — format drift or a wrong target name fails safe; it never over-strips.
 
 ### `[wirescope:replace <target> <inline text>]`
-Keep the `# <Section>` heading but **swap its body** for the inline text — substitute different content where `omit` would have deleted it.
-The model still sees the section in its `# claudeMd` slot (framed as project context), just with your content.
+Keep the section but **swap its body** for the inline text — substitute different content where `omit` would have deleted it.
+For `claudemd` on the current CLAUDE.md shape (since 2026-09-08) the `<system-reminder>` CLAUDE.md block stays in place with your one line as its whole body; on the older shape the `# claudeMd` heading is kept and its body swapped.
 
 - One target, then the replacement text (everything after the first space, up to the closing `]`).
 - **Single line** — a directive can't hold `]` or newlines. For a multi-paragraph replacement, `omit` the section and author your lean content in the body/prompt instead (the model sees it either way).
@@ -128,7 +136,7 @@ Use it on a **spawn** to keep a section a body default would have omitted/replac
 
 | target | strips | notes |
 |---|---|---|
-| `claudemd` | the `# claudeMd` system-reminder section | the project/agent CLAUDE.md attachment; usually the bulk of the tokens |
+| `claudemd` | the whole `<system-reminder>` block that opens `Codebase and user instructions are shown below.` (the shape since 2026-09-08; it holds every `Contents of …` instruction file), or the `# claudeMd` section on older CLIs | the project/agent CLAUDE.md attachment; usually the bulk of the tokens |
 | `useremail` | the `# userEmail` system-reminder section | nothing native can remove this one |
 
 New targets are added here; an unknown target is ignored (logged), not an error.

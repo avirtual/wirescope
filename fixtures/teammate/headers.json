@@ -1,0 +1,5 @@
+{
+ "x-claude-code-agent-id": "spec-drafter@session-00000000",
+ "x-claude-code-agent-type": "teammate",
+ "x-claude-code-request-class": "subagent"
+}

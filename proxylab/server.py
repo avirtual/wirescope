@@ -1471,6 +1471,16 @@ async def handler(request: Request) -> Response:
                 record["ws_omit"] = wso
                 if wso.get("omitted") or wso.get("replaced"):
                     changed = True
+            try:
+                wsi, wsl = transforms_mod._ws_directives_ignored(
+                    obj, wso, agent_id=agent_id)
+                if wsi:
+                    record["ws_directives_ignored"] = wsi
+                if wsl:
+                    print(f"[wirescope] directive ignored #{n} {agent}: " + "; ".join(
+                        f"{e['directive']} ({e['reason']})" for e in wsl), flush=True)
+            except Exception as e:
+                print(f"[wirescope] directive report failed #{n}: {e!r}", flush=True)
             # WIRESCOPE [wirescope:tools|strip-tools|keep-tools ...]: trim the
             # tool roster on the wire (allowlist/denylist), so a spawner can
             # customize a predefined subagent without editing its file. Must run

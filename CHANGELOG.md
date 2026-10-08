@@ -5,6 +5,20 @@ Convention: add the new version's entry at the top of the release-history sectio
 One entry per tag; a line per meaningful change; measurements inline where they justify the change.
 Deep rationale lives in the module docstrings and INTEGRATION.md / SUBSCRIBERS.md / WIRESCOPE.md — this file is the "what changed when" index.
 
+## v0.6.80 — unreleased
+
+- **`[wirescope:]` spawn directives (omit, tools, strip-tools, keep…) now apply to agent-team teammate spawns.** Until now the CLI's `<teammate-message>` wrapper hid them: the spawn prompt starts with a `<teammate-message teammate_id="…" summary="…">` line, the strict-head parse stopped there, and the directive lines were forwarded to the model. In 3 days of :7800 captures, 42 such spawns were affected: 29 asked to omit CLAUDE.md and 23 sent a tool allowlist, and all of them were dropped. The head now starts on the line after a leading `<teammate-message …>` tag. The directive lines are stripped from inside the wrapper, and the tags are forwarded byte-identical. `agent-name` labels kept showing only because the CLI also puts the teammate's name in the `x-claude-code-agent-id` header.
+- **`omit claudemd` / `replace claudemd` work again.** Since 2026-09-08 (first seen on CLI 2.1.263), CLAUDE.md arrives as its own `messages[0]` block, `<system-reminder>\nCodebase and user instructions are shown below. … Contents of <path>/CLAUDE.md …`, instead of a `# claudeMd` section. Since then the omit silently matched nothing on every spawn: in the last 120k captures, 0 omitted against 2,683 missed. `omit claudemd` now drops that whole block, and `replace claudemd <text>` keeps the block with the one line as its body. The old `# claudeMd` section still matches for older CLIs.
+- **A directive that is present but not applied, or that matched nothing, now logs `[wirescope] directive ignored` and is recorded on the capture as `ws_directives_ignored: [{directive, reason}]`.** Reasons are `not at head`, `unknown directive` and `no match`. A `no match` prints at most once per session, agent line and target, and is recorded on every request. This is a report only and changes nothing forwarded. Only `messages[0]`'s spawn block is read, never a later message or a tool_result.
+- `test_teammate_directives.py` (new), with fixtures in `fixtures/teammate/` cut from real captures. It drives the proxy end to end and checks:
+  - inside the wrapper, `omit claudemd,useremail` removes the CLAUDE.md block and the email section, a `tools` allowlist trims tools[], and `agent-name` resolves;
+  - the directive lines are gone and the tags are byte-identical;
+  - `replace claudemd` works on the new block, and the old `# claudeMd` shape still omits;
+  - a wrapped spawn with no directives forwards byte-identical;
+  - `not at head`, `unknown directive` and the once-only `no match` line are reported;
+  - a directive in a later message or tool_result reports nothing;
+  - an unwrapped spawn behaves as before.
+
 ## v0.6.79 — 2026-10-08 — Haiku 5.5 priced, including its >100k prompt tier; title side-calls recognized again; request-class and agent-type headers read
 
 - **Claude Haiku 5.5 is priced, including its prompt-length tier (a request over 100k prompt tokens, counting input + cache read + cache write, bills every category at 5×), and the hold's auth bootstrap now spawns Haiku 5.5.** Claude Code 2.1.293 made `claude-haiku-5-5` the default Haiku and no `PRICES` row matched it, so its traffic priced as `est_usd=None`. Short rates $0.10/$0.50 (writes 0.125/0.20, read 0.01); long rates $0.50/$2.50 (0.625/1.00, 0.05) on the WHOLE request, output included. The tier lives in `PRICES_PROMPT_TIER` and `_price_for(..., *, prompt_tokens=)` applies it per request; `/_report` re-prices each receipt at its own tier, and its carriage and cache-miss read-equivalent no longer price a multi-request token sum at one request's rate. `WARMTH_AUTH_BOOTSTRAP_MODEL` defaults to `claude-haiku-5-5`.
