@@ -1,0 +1,144 @@
+{
+ "model": "claude-fable-5-1",
+ "max_tokens": 64000,
+ "thinking": {
+  "type": "adaptive",
+  "display": "summarized"
+ },
+ "context_management": {
+  "edits": [
+   {
+    "type": "clear_thinking_20251015",
+    "keep": "all"
+   }
+  ]
+ },
+ "output_config": {
+  "effort": "high"
+ },
+ "stream": true,
+ "metadata": {
+  "user_id": "{\"device_id\":\"0000000000000000000000000000000000000000000000000000000000000000\",\"account_uuid\":\"00000000-0000-4000-8000-000000000001\",\"session_id\":\"00000000-0000-4000-8000-000000000020\",\"parent_session_id\":\"00000000-0000-4000-8000-000000000020\"}"
+ },
+ "system": [
+  {
+   "type": "text",
+   "text": "x-anthropic-billing-header: cc_version=2.1.292.000; cc_entrypoint=cli;"
+  },
+  {
+   "type": "text",
+   "text": "You are Claude Code, Anthropic's official CLI for Claude, running within the Claude Agent SDK.",
+   "cache_control": {
+    "type": "ephemeral"
+   }
+  },
+  {
+   "type": "text",
+   "text": "\nYou are an interactive agent that helps users with software engineering tasks.\n",
+   "cache_control": {
+    "type": "ephemeral"
+   }
+  }
+ ],
+ "tools": [
+  {
+   "name": "Agent",
+   "description": "Agent tool.",
+   "input_schema": {
+    "type": "object",
+    "properties": {}
+   }
+  },
+  {
+   "name": "Bash",
+   "description": "Bash tool.",
+   "input_schema": {
+    "type": "object",
+    "properties": {}
+   }
+  },
+  {
+   "name": "Edit",
+   "description": "Edit tool.",
+   "input_schema": {
+    "type": "object",
+    "properties": {}
+   }
+  },
+  {
+   "name": "Read",
+   "description": "Read tool.",
+   "input_schema": {
+    "type": "object",
+    "properties": {}
+   }
+  },
+  {
+   "name": "SendMessage",
+   "description": "SendMessage tool.",
+   "input_schema": {
+    "type": "object",
+    "properties": {}
+   }
+  },
+  {
+   "name": "Skill",
+   "description": "Skill tool.",
+   "input_schema": {
+    "type": "object",
+    "properties": {}
+   }
+  },
+  {
+   "name": "WebFetch",
+   "description": "WebFetch tool.",
+   "input_schema": {
+    "type": "object",
+    "properties": {}
+   }
+  },
+  {
+   "name": "WebSearch",
+   "description": "WebSearch tool.",
+   "input_schema": {
+    "type": "object",
+    "properties": {}
+   }
+  },
+  {
+   "name": "Write",
+   "description": "Write tool.",
+   "input_schema": {
+    "type": "object",
+    "properties": {}
+   }
+  }
+ ],
+ "messages": [
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "<system-reminder>\nCodebase and user instructions are shown below. Be sure to adhere to these instructions. IMPORTANT: These instructions OVERRIDE any default behavior and you MUST follow them exactly as written.\n\nContents of <repo>/CLAUDE.md (project instructions, checked into the codebase):\n\n# Example project\n\n## Rules\n- placeholder rule one\n- placeholder rule two\n</system-reminder>"
+    },
+    {
+     "type": "text",
+     "text": "<system-reminder>\nAs you answer the user's questions, you can use the following context:\n# userEmail\nThe user's email address is user@example.com. Use it only to identify the user, such as for authorship, attribution, or filtering their own work. Never send it to an unrelated service, such as in a request header, URL, or payload, unless the user explicitly asks.\n\nClaude Code attached this context automatically; it isn't part of the user's message. It describes the user's own account and workspace, so they don't need it reported back.\n</system-reminder>\n"
+    },
+    {
+     "type": "text",
+     "text": "<system-reminder>\n# Environment\n - The most recent Claude models are the Claude 5 family and Haiku 4.5. Model IDs — Fable 5.1: 'claude-fable-5-1', Opus 5.5: 'claude-opus-5-5', Sonnet 5.5: 'claude-sonnet-5-5', Haiku 4.5: 'claude-haiku-4-5-20251001'. When building AI applications, default to the latest and most capable Claude models.\n - Claude Code is available as a CLI in the terminal, desktop app (Mac/Windows), web app (claude.ai/code), and IDE extensions (VS Code, JetBrains).\n - Fast mode for Claude Code uses Claude Opus with faster output (it does not downgrade to a smaller model). It can be toggled with /fast.\n</system-reminder>"
+    },
+    {
+     "type": "text",
+     "text": "<teammate-message teammate_id=\"team-lead\" summary=\"Draft a spec\">\n@@DIRECTIVES@@You draft a ticket spec for <repo>. Write it to <task-dir>/SPEC-draft.md, then reply with its path.\n</teammate-message>\n"
+    },
+    {
+     "type": "text",
+     "text": "<system-reminder>\nOther agents active in this session, addressable via SendMessage({to: name, message}): main, scout-1.\n</system-reminder>"
+    }
+   ]
+  }
+ ]
+}
