@@ -5,6 +5,10 @@ Convention: add the new version's entry at the top of the release-history sectio
 One entry per tag; a line per meaningful change; measurements inline where they justify the change.
 Deep rationale lives in the module docstrings and INTEGRATION.md / SUBSCRIBERS.md / WIRESCOPE.md — this file is the "what changed when" index.
 
+## v0.6.81 — unreleased
+
+- A `[wirescope:…]` directive on the first line of a system block (e.g. the first line of a `--system-prompt-file`) is now applied; before, it was stripped from the wire without being applied, and nothing reported it.
+
 ## v0.6.80 — 2026-10-08 — `[wirescope:]` directives work for agent-team teammates; `omit claudemd` matches the current CLAUDE.md block; ignored directives are reported
 
 - **`[wirescope:]` spawn directives (omit, tools, strip-tools, keep…) now apply to agent-team teammate spawns.** Until now the CLI's `<teammate-message>` wrapper hid them: the spawn prompt starts with a `<teammate-message teammate_id="…" summary="…">` line, the strict-head parse stopped there, and the directive lines were forwarded to the model. In 3 days of :7800 captures, 42 such spawns were affected: 29 asked to omit CLAUDE.md and 23 sent a tool allowlist, and all of them were dropped. The head now starts on the line after a leading `<teammate-message …>` tag. The directive lines are stripped from inside the wrapper, and the tags are forwarded byte-identical. `agent-name` labels kept showing only because the CLI also puts the teammate's name in the `x-claude-code-agent-id` header.

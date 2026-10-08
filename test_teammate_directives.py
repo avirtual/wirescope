@@ -418,6 +418,58 @@ check("a main-fingerprint turn with a stale agent-id gets no sticky replay",
       (rec.get("ws_omit"), [t["name"] for t in fwd["tools"]]))
 transforms_mod.WS_OMIT_DEFAULT = []
 
+print("[system body: directive on the first line of a system block]")
+PROSE = SPAWN["system"][2]["text"].lstrip("\n")
+
+
+def body_spawn(block2):
+    o = spawn("")
+    o["system"][2]["text"] = block2
+    return o
+
+
+def sys_blocks(fwd):
+    return [b["text"] for b in fwd["system"]]
+
+
+r, sent, fwd, rec, out = post(body_spawn("[wirescope:omit useremail]\n" + PROSE))
+check("block-2 line-1 omit useremail: # userEmail is gone from the forwarded body",
+      not has_email(fwd), blocks(fwd)[1][:160])
+check("block-2 line-1 omit useremail: ws_omit.omitted == ['useremail']",
+      (rec.get("ws_omit") or {}).get("omitted") == ["useremail"], rec.get("ws_omit"))
+check("block-2 line-1 omit useremail: the directive line is stripped from the wire",
+      "[wirescope:" not in json.dumps(fwd["system"]) and sys_blocks(fwd)[2] == PROSE
+      and rec.get("ws_strip") == {"stripped": 1, "blocks": [2]},
+      (rec.get("ws_strip"), sys_blocks(fwd)[2][:80]))
+check("block-2 line-1 omit useremail: nothing ignored, no warning line",
+      "ws_directives_ignored" not in rec and not loud(out), (rec.get("ws_directives_ignored"), out))
+
+named = body_spawn("[wirescope:agent-name body-line1-x]\n" + PROSE)
+r, sent, fwd, rec, out = post(named)
+SUBS = c.get(f"/_status?session={sid_of(named)}").json()["sessions"][0].get("sub_agents") or []
+check("block-2 line-1 agent-name: /_status display_name equals the label",
+      [s.get("display_name") for s in SUBS] == ["body-line1-x"], SUBS)
+check("block-2 line-1 agent-name: the directive line is stripped from the wire",
+      "[wirescope:" not in json.dumps(fwd["system"]), sys_blocks(fwd)[2][:80])
+
+first, rest = PROSE.split("\n", 1)
+for tag, block2 in (("newline-led", "\n[wirescope:omit useremail]\n" + PROSE),
+                    ("mid-block", first + "\n[wirescope:omit useremail]\n" + rest),
+                    ("upper-case", "[WIRESCOPE:omit useremail]\n" + PROSE)):
+    r, sent, fwd, rec, out = post(body_spawn(block2))
+    check(f"{tag} body directive still parses and omits",
+          not has_email(fwd) and (rec.get("ws_omit") or {}).get("omitted") == ["useremail"],
+          rec.get("ws_omit"))
+    check(f"{tag} body directive is stripped from the wire",
+          "wirescope:" not in json.dumps(fwd["system"]).lower(), rec.get("ws_strip"))
+
+inline = "foo [wirescope:omit useremail]\n" + PROSE
+r, sent, fwd, rec, out = post(body_spawn(inline))
+check("leading text on the same line: not a directive, nothing omitted",
+      has_email(fwd) and "ws_omit" not in rec, rec.get("ws_omit"))
+check("leading text on the same line: the line stays on the wire",
+      sys_blocks(fwd)[2] == inline and "ws_strip" not in rec, rec.get("ws_strip"))
+
 print()
 print(f"{len(FAILS)} failure(s)" if FAILS else "all ok")
 sys.exit(1 if FAILS else 0)
