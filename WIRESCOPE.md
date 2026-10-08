@@ -64,9 +64,9 @@ So lead the prompt with the directive:
 
 It is a report only: nothing forwarded changes because of it. Only `messages[0]`'s spawn block is scanned, never a later message or a `tool_result`.
 
-**Persistence (sticky per instance).** The spawn directive is at the head of `messages[0]` only on the subagent's **first** turn; on a continuation turn `messages[0]` is a follow-up / `<local-command-caveat>` / compaction summary, so the directive is no longer visible there.
-The proxy therefore **remembers** the resolved spawn directives per instance — keyed by the `x-claude-code-agent-id` header (present iff subagent, stable across that instance's turns) — and **re-applies** them on every later turn of the same instance, so an `omit`/`replace`/`keep` declared at spawn holds for the life of the subagent (not just turn 1).
+**Persistence (sticky per instance).** The proxy **remembers** the resolved spawn directives per instance — keyed by the `x-claude-code-agent-id` header (present iff subagent, stable across that instance's turns) — and **re-applies** them on every later turn of the same instance, so an `omit`/`replace`/`keep` declared at spawn holds for the life of the subagent.
 A later turn that carries a fresh directive at the head **updates** the memory (a new `[wirescope:keep …]` cancels an earlier `omit`). The memory is in-memory, session-scoped, and swept with the session's other per-instance state. The main line carries no `agent-id`, so it is never made sticky.
+A teammate-wrapped spawn's directives are read fresh from the `<teammate-message>` wrapper on every turn and are never remembered.
 
 Spawn directives are **capability-gated** (`WS_SPAWN_DIRECTIVES`, default on; `=0` disables all message-content directive parsing). Body directives don't read message content and are unaffected.
 

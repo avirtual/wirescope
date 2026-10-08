@@ -1016,10 +1016,7 @@ def _ws_merged_pairs(obj, agent_id=None):
     one stream — section verbs via _ws_resolve_actions, tool verbs via
     _ws_resolve_tools — so precedence + stickiness live in exactly one place.
 
-    `agent_id` (the x-claude-code-agent-id request header) makes the spawn layer
-    sticky: on a directive-bearing turn we remember the spawn pairs under that id;
-    on a later directive-less turn of the same instance we re-feed the remembered
-    pairs so the directives persist past turn 1. Only ever remembered/replayed for
+    Only ever remembered/replayed for
     a real subagent instance (the main line has no agent_id, so it is never
     sticky; a non-subagent is never touched even if some header leaked through)."""
     pairs = []
@@ -1031,7 +1028,9 @@ def _ws_merged_pairs(obj, agent_id=None):
         pairs.append(("omit", ",".join(WS_OMIT_DEFAULT)))   # lowest precedence
     pairs += writer_mod._ws_body_pairs(obj)
     spawn = writer_mod._ws_spawn_pairs(obj)
-    if agent_id and is_sub:
+    block = writer_mod._ws_prompt_block(obj)
+    wrapped = block is not None and writer_mod._ws_head_start(block["text"].splitlines()) > 0
+    if agent_id and is_sub and not wrapped:
         sid = writer_mod._session_ids(obj)[0]
         fp = writer_mod._billing_fingerprint(obj)      # this turn's lineage hash
         mem = _WS_SPAWN_MEMORY.setdefault(sid, {})
