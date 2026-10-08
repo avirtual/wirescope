@@ -5,9 +5,10 @@ Convention: add the new version's entry at the top of the release-history sectio
 One entry per tag; a line per meaningful change; measurements inline where they justify the change.
 Deep rationale lives in the module docstrings and INTEGRATION.md / SUBSCRIBERS.md / WIRESCOPE.md — this file is the "what changed when" index.
 
-## v0.6.81 — unreleased
+## v0.6.81 — 2026-10-08 — a `[wirescope:]` directive on the first line of a system block is applied
 
 - A `[wirescope:…]` directive on the first line of a system block (e.g. the first line of a `--system-prompt-file`) is now applied; before, it was stripped from the wire without being applied, and nothing reported it.
+- An upper-case system-body directive (`[WIRESCOPE:…]`) is now stripped from the wire as well as applied; before, it was applied but still forwarded to the model.
 
 ## v0.6.80 — 2026-10-08 — `[wirescope:]` directives work for agent-team teammates; `omit claudemd` matches the current CLAUDE.md block; ignored directives are reported
 
