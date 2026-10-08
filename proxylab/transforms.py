@@ -1026,7 +1026,7 @@ def _ws_merged_pairs(obj, agent_id=None):
     # Fingerprint-backed subagent check (NOT the raw billing flag): a parent turn
     # that leaked cc_is_subagent=true + a stale agent-id must NOT pick up the
     # subagent operator-default NOR replay another instance's sticky directives.
-    is_sub = writer_mod._genuine_subagent(obj)
+    is_sub = writer_mod._genuine_subagent(obj, agent_id=agent_id)
     if WS_OMIT_DEFAULT and is_sub:
         pairs.append(("omit", ",".join(WS_OMIT_DEFAULT)))   # lowest precedence
     pairs += writer_mod._ws_body_pairs(obj)
@@ -1056,10 +1056,10 @@ def _ws_effective_actions(obj, agent_id=None):
     return _ws_resolve_actions(_ws_merged_pairs(obj, agent_id))
 
 
-def _ws_effective_omit_targets(obj):
+def _ws_effective_omit_targets(obj, agent_id=None):
     """Just the targets resolved to a strip (`omit`) — convenience for callers /
     tests that only care about deletions, not replacements."""
-    return {t for t, (act, _) in _ws_effective_actions(obj).items()
+    return {t for t, (act, _) in _ws_effective_actions(obj, agent_id).items()
             if act == "omit"}
 
 
@@ -1478,7 +1478,7 @@ def _ws_omit(obj, agent_id=None):
             if not (isinstance(b, dict) and b.get("type") == "text"
                     and isinstance(b.get("text"), str)):
                 continue
-            if _WS_CLAUDEMD_BLOCK_RE.match(b["text"]):
+            if m is msgs[0] and _WS_CLAUDEMD_BLOCK_RE.match(b["text"]):
                 act, payload = actions.get("claudemd", (None, None))
                 if act == "replace":
                     b["text"] = _ws_replace_claudemd_block(b["text"], payload)

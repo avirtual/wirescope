@@ -23,7 +23,7 @@ If you author `.claude/agents/*.md` files (or spawn agents through the proxy), t
 - `<value>` — everything up to the closing `]`, trimmed. Lists (e.g. `omit`/`keep` targets) are **comma- and/or whitespace-separated** — `claudemd,useremail`, `claudemd, useremail`, and `claudemd useremail` are all equivalent (liberal parse, so the most natural naive syntax works).
 - One directive per line, **whole-line at column 1**: the entire line must be exactly one directive, starting at the first character. An indented directive, a backticked example, or a `[wirescope:...]` mentioned inline in prose is **content, not a directive** — neither invoked nor stripped.
 - **To quote a directive safely** (documentation, teaching examples): indent it or wrap it in backticks.
-- **Unknown directives are ignored** (logged once). A newer directive on an older proxy degrades to a no-op — additive forever, never a hard break.
+- **Unknown directives are ignored**. A newer directive on an older proxy degrades to a no-op — additive forever, never a hard break.
 - Absent directive ⇒ unchanged behavior. Everything here is opt-in.
 
 ### Why the distinctive prefix AND the whole-line anchor
@@ -73,7 +73,7 @@ Spawn directives are **capability-gated** (`WS_SPAWN_DIRECTIVES`, default on; `=
 ### Operator default policy (`WS_OMIT_DEFAULT`)
 An **operator** can set a deployment-wide default so the universal case needs *zero* agent or spawner knowledge.
 `WS_OMIT_DEFAULT=useremail` (a comma list of omit targets) strips those sections from **every subagent spawn** — no directive required on any agent.
-This is the lowest-precedence layer (see below): any `[wirescope:keep <target>]` in a body or spawn overrides it, and it never touches a main-agent turn (the main session is the user's own; the policy is scoped to subagents via the `cc_is_subagent` billing-header flag).
+This is the lowest-precedence layer (see below): any `[wirescope:keep <target>]` in a body or spawn overrides it, and it never touches a main-agent turn (the main session is the user's own; the policy is scoped to subagents).
 
 **Unconditional-only rule — policy can be automated, strategy cannot.**
 A target belongs in `WS_OMIT_DEFAULT` only if **no subagent would ever want it kept** — i.e. it's a blanket *policy*, not a task-dependent judgment.
@@ -103,7 +103,6 @@ The wire carries no agent name — this is how you give one.
 Strip the named context sections from the **first user message** (`messages[0]`) before forwarding upstream — the reconstruction of the CLI's internal `omitClaudeMd`, generalized.
 
 - `<targets>`: comma-separated, from the registry below.
-- Strips the matching ``# <Section>`` block out of the `<system-reminder>` in `messages[0]`, on **every** forwarded turn, deterministically.
 - **No-op + logged if the section isn't found** — format drift or a wrong target name fails safe; it never over-strips.
 
 ### `[wirescope:replace <target> <inline text>]`

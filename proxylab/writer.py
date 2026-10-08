@@ -252,7 +252,7 @@ def _genuine_subagent(obj, agent_id=None):
 # intent rule). To quote a directive safely: indent it or wrap it in backticks.
 # Body directives are parsed from the system prompt; spawn directives (below)
 # from the strict head of the spawn-prompt block. Unknown directives are
-# silently ignored -> additive forever.
+# ignored -> additive forever.
 # A WHOLE-LINE directive: the entire line is exactly one directive (trailing
 # whitespace tolerated via rstrip at the call sites; leading whitespace is NOT
 # — indentation is the quoting escape).
@@ -300,8 +300,7 @@ def _ws_directives(obj):
 
 def _ws_prompt_block(obj):
     """messages[0]'s spawn-prompt text block: the first `user` text block that is
-    NOT a <system-reminder> (those are harness-generated — blocks 0/1 in
-    practice; the prompt/Task text is block 2). Returns the mutable block dict or
+    NOT a <system-reminder> (those are harness-generated). Returns the mutable block dict or
     None (no list-content messages[0], or none found)."""
     msgs = obj.get("messages")
     if not isinstance(msgs, list) or not msgs:
