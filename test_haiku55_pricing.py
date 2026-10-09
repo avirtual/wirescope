@@ -81,8 +81,14 @@ got_o = est("claude-opus-5-5", usage(**u_150))
 got_s = est("claude-sonnet-5-5", usage(**u_150))
 check("opus-5-5 at 150k prices exactly as before (no tier leak)",
       close(got_o, (10_000 * 4.0 + 1_000 * 20.0 + 140_000 * 0.20) / 1e6), got_o)
-check("sonnet-5-5 at 150k prices exactly as before (no tier leak)",
-      close(got_s, (10_000 * 2.0 + 1_000 * 10.0 + 140_000 * 0.20) / 1e6), got_s)
+check("sonnet-5-5 at 150k prices at its own short rates (no tier leak)",
+      close(got_s, (10_000 * 2.0 + 1_000 * 10.0 + 140_000 * 0.10) / 1e6), got_s)
+
+N_CR = 1_000_000
+check("claude-sonnet-5-5 cache reads bill at $0.10/MTok",
+      close(est("claude-sonnet-5-5", usage(cr=N_CR)), N_CR * 0.10 / 1e6))
+check("claude-sonnet-5 cache reads still bill at $0.20/MTok (no prefix carry-over)",
+      close(est("claude-sonnet-5", usage(cr=N_CR)), N_CR * 0.20 / 1e6))
 
 DATED = "claude-haiku-5-5-20261007"
 check("dated haiku-5-5 id prices at haiku-5-5 short rates",
