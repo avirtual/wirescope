@@ -5,6 +5,12 @@ Convention: add the new version's entry at the top of the release-history sectio
 One entry per tag; a line per meaningful change; measurements inline where they justify the change.
 Deep rationale lives in the module docstrings and INTEGRATION.md / SUBSCRIBERS.md / WIRESCOPE.md — this file is the "what changed when" index.
 
+## v0.6.82 — 2026-10-10 — Sonnet 5.5 cache reads priced at $0.10/MTok
+
+- Sonnet 5.5 (`claude-sonnet-5-5`) cache reads are priced at $0.10/MTok (was $0.20), matching Claude Code 2.1.296, which made the same change to `/cost`, the status line and `--max-budget-usd`. The pricing page's model table still lists $0.20; its prompt-caching section says 0.05×. `claude-sonnet-5` stays at $0.20.
+- Sonnet 5.5 traffic priced since 2026-09-28 read 2× high on cache reads. Stored `est_usd` and session totals are not repriced, but `/_report`'s `cost_decomposition.by_bucket` reprices at read time, so for Sonnet 5.5 sessions captured before this release the buckets sum below `totals.est_usd`.
+- Consumers that re-declare the price table (clodex `wire/billing.js`) need the same row change.
+
 ## v0.6.81 — 2026-10-08 — a `[wirescope:]` directive on the first line of a system block is applied
 
 - A `[wirescope:…]` directive on the first line of a system block (e.g. the first line of a `--system-prompt-file`) is now applied; before, it was stripped from the wire without being applied, and nothing reported it.
