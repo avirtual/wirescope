@@ -70,11 +70,15 @@ def _snapshot_rates(snaps):
             tokens = (json.load(open(rp)).get("billing") or {}).get("tokens")
         except Exception:
             tokens = None
-        r = billing._price_for(model, prompt_tokens=billing._prompt_tokens(tokens))
+        pt = billing._prompt_tokens(tokens)
+        r = billing._price_for(model, prompt_tokens=pt)
         if not r:
             return _DEFAULT_RATES
-        per.append(r)
-    return {k: sum(r[k] for r in per) / len(per) for k in _DEFAULT_RATES}
+        per.append((r, pt))
+    total = sum(w for _, w in per)
+    if not total:
+        return {k: sum(r[k] for r, _ in per) / len(per) for k in _DEFAULT_RATES}
+    return {k: sum(r[k] * w for r, w in per) / total for k in _DEFAULT_RATES}
 
 
 def _session_id(rec, body):

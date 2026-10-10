@@ -48,7 +48,7 @@ M = 1e-6
 
 
 def price(model):
-    p = billing.PRICES.get(model) or billing.PRICES.get("claude-opus-5")
+    p = billing._price_for(model) or billing.PRICES.get("claude-opus-5")
     return (p["in"] * M, p["out"] * M, p["cache_write_5m"] * M, p["cache_read"] * M)
 
 

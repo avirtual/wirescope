@@ -85,10 +85,12 @@ check("sonnet-5-5 at 150k prices at its own short rates (no tier leak)",
       close(got_s, (10_000 * 2.0 + 1_000 * 10.0 + 140_000 * 0.10) / 1e6), got_s)
 
 N_CR = 1_000_000
+got_cr55 = est("claude-sonnet-5-5", usage(cr=N_CR))
 check("claude-sonnet-5-5 cache reads bill at $0.10/MTok",
-      close(est("claude-sonnet-5-5", usage(cr=N_CR)), N_CR * 0.10 / 1e6))
+      close(got_cr55, N_CR * 0.10 / 1e6), got_cr55)
+got_cr5 = est("claude-sonnet-5", usage(cr=N_CR))
 check("claude-sonnet-5 cache reads still bill at $0.20/MTok (no prefix carry-over)",
-      close(est("claude-sonnet-5", usage(cr=N_CR)), N_CR * 0.20 / 1e6))
+      close(got_cr5, N_CR * 0.20 / 1e6), got_cr5)
 
 DATED = "claude-haiku-5-5-20261007"
 check("dated haiku-5-5 id prices at haiku-5-5 short rates",
@@ -352,6 +354,28 @@ for cr, rates, label in ((120_000, LONG, "long"), (20_000, SHORT, "short")):
     check(f"analyze_churn prices a haiku-5-5 snapshot's ack carriage at the {label} tier",
           ack is not None and float(ack.group(1)) == round(atok * rates["cr"] / 1e6, 4)
           and float(ack.group(2)) == round(atok * rates["in"] / 1e6, 4), ack and ack.groups())
+
+_snaps = {}
+for i, (cr, model) in enumerate(((120_000, H), (20_000, H))):
+    src = Path(_corpus(f"rates{i}", {"001-r.response.json": {"billing": {"model": model, "tokens": {
+        "input_tokens": 1_000, "cache_read_input_tokens": cr}}}})) / "sess-1" / "001-r.request.json"
+    _snaps[i] = (None, model, src)
+_w = analyze_churn._snapshot_rates(_snaps)
+_want_cr = (121_000 * LONG["cr"] + 21_000 * SHORT["cr"]) / 142_000
+check("analyze_churn._snapshot_rates weights each snapshot's rate by its prompt tokens",
+      abs(_w["cache_read"] - _want_cr) < 1e-12
+      and abs(_w["in"] - (121_000 * LONG["in"] + 21_000 * SHORT["in"]) / 142_000) < 1e-12, _w)
+
+import reviewer_levers
+
+_rl = reviewer_levers.price(DATED)
+check("reviewer_levers.price resolves a dated haiku-5-5 id to haiku-5-5 rates, not the opus-5 fallback",
+      all(abs(a - b * 1e-6) < 1e-15 for a, b in zip(_rl, (SHORT["in"], SHORT["out"], SHORT["w5"], SHORT["cr"]))), _rl)
+_rl_none = reviewer_levers.price("no-such-model")
+_op = billing.PRICES["claude-opus-5"]
+check("reviewer_levers.price still falls back to opus-5 for an unpriced model",
+      _rl_none == (_op["in"] * 1e-6, _op["out"] * 1e-6, _op["cache_write_5m"] * 1e-6, _op["cache_read"] * 1e-6),
+      _rl_none)
 
 print(f"\n{len(FAILS)} failure(s)")
 sys.exit(1 if FAILS else 0)
