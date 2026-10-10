@@ -344,7 +344,7 @@ def _find_context_bundle(msgs):
     return fallback if fallback else (None, None, None, False)
 
 
-def _relocate_env_to_tail(obj):
+def _relocate_env_to_tail(obj, agent_id=None):
     """Design-2 transform (see comment above). Returns a log dict, or None if it didn't
     apply."""
     if not RELOCATE_ENV_TO_TAIL:
@@ -358,8 +358,8 @@ def _relocate_env_to_tail(obj):
         return None                          # no bundle block to anchor / pull date from
     content = msgs[mi]["content"]
     run = [cmd]
-    if (_claudemd_block_shape(cmd.get("text")) == "standalone"
-            and bi + 1 < len(content) and _is_useremail_block(content[bi + 1])):
+    standalone = _claudemd_block_shape(cmd.get("text")) == "standalone"
+    if standalone and bi + 1 < len(content) and _is_useremail_block(content[bi + 1]):
         run.append(content[bi + 1])
     mark = run[-1]
     moved = []
@@ -388,17 +388,13 @@ def _relocate_env_to_tail(obj):
         moved_scratch = _peel_system_section(_SCRATCHPAD_SECTION_HDR)
         if moved_scratch:
             moved.append("# Scratchpad Directory")
-    # 2) handle the volatile `# currentDate` block in the claudeMd bundle (keep
-    #    # userEmail). Match ONLY the genuine section (column-0 header + the
-    #    `Today's date is …` line) — never a backtick prose mention in CLAUDE.md.
-    #    STRIP_CURRENT_DATE (default) removes it from the cached prefix entirely;
-    #    else fall back to relocating it into the tail reminder.
-    ct = cmd["text"]
+    date_block = None if standalone and len(run) == 1 else run[-1]
+    ct = date_block["text"] if date_block else ""
     moved_date = ""
     stripped_date = False
     m_date = _CURRENT_DATE_RE.search(ct)
     if m_date:
-        cmd["text"] = ct[:m_date.start()].rstrip("\n") + "\n" + ct[m_date.end():].lstrip("\n")
+        date_block["text"] = ct[:m_date.start()].rstrip("\n") + "\n" + ct[m_date.end():].lstrip("\n")
         if STRIP_CURRENT_DATE:
             stripped_date = True                 # dropped from the prefix, not relocated
         else:
@@ -439,6 +435,8 @@ def _relocate_env_to_tail(obj):
     if has_claudemd:
         if any(b.get("cache_control") for b in run):
             bundle_marker = "already_marked"
+        elif standalone and WS_OMIT and "claudemd" in _ws_effective_actions(obj, agent_id=agent_id):
+            bundle_marker = "skipped_ws_claudemd"
         else:
             markers = _cache_markers(obj)
             if len(markers) < _CACHE_BREAKPOINT_BUDGET:
