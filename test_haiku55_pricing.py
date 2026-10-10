@@ -371,6 +371,22 @@ import reviewer_levers
 _rl = reviewer_levers.price(DATED)
 check("reviewer_levers.price resolves a dated haiku-5-5 id to haiku-5-5 rates, not the opus-5 fallback",
       all(abs(a - b * 1e-6) < 1e-15 for a, b in zip(_rl, (SHORT["in"], SHORT["out"], SHORT["w5"], SHORT["cr"]))), _rl)
+_rl_long = reviewer_levers.price(DATED, 121_000)
+check("reviewer_levers.price applies the haiku-5-5 long tier over 100k prompt tokens",
+      all(abs(a - b * 1e-6) < 1e-15 for a, b in zip(_rl_long, (LONG["in"], LONG["out"], LONG["w5"], LONG["cr"]))),
+      _rl_long)
+_rl_edge = reviewer_levers.price(DATED, 100_000)
+check("reviewer_levers.price keeps short rates at exactly 100,000 prompt tokens",
+      all(abs(a - b * 1e-6) < 1e-15 for a, b in zip(_rl_edge, (SHORT["in"], SHORT["out"], SHORT["w5"], SHORT["cr"]))),
+      _rl_edge)
+_rl_u = {"input_tokens": 2_000, "cache_read_input_tokens": 97_500,
+         "cache_creation_input_tokens": 1_000, "output_tokens": 500}
+_rl_round = reviewer_levers.Round(DATED, _rl_u, None, 0, True)
+_rl_want = expect(LONG, inp=2_000, out=500, cr=97_500, w5=1_000)
+check("reviewer_levers.Round.cost prices a 100.5k-prompt haiku-5-5 round at the long tier (1k writes cross it)",
+      close(_rl_round.cost(), _rl_want), (_rl_round.cost(), _rl_want))
+check("reviewer_levers.Round.bucket prices at the same tier as cost",
+      close(sum(_rl_round.bucket().values()), _rl_want), _rl_round.bucket())
 _rl_none = reviewer_levers.price("no-such-model")
 _op = billing.PRICES["claude-opus-5"]
 check("reviewer_levers.price still falls back to opus-5 for an unpriced model",

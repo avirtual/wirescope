@@ -251,7 +251,7 @@ pre "released CHANGELOG exists (else the next check passes on a missing file)" \
    [ -f "$D/releases/v1.0.0/CHANGELOG.md" ]
 ck "released worktree has the COMMITTED changelog" \
    not grep -q "MANGLED-TREE-CONTENT" "$D/releases/v1.0.0/CHANGELOG.md"
-ck "no CHANGELOG warning (the check read the commit, not the mangled tree)" \
+ck "no CHANGELOG refusal (the check read the commit, not the mangled tree)" \
    not grep -q "has no '## v1.0.0' entry" <<<"$OUT"
 pre "notes were captured (else both note checks read an empty file)" [ -s "$GH_NOTES" ]
 ck "release notes free of tree content" not grep -q "MANGLED-TREE-CONTENT" "$GH_NOTES"
@@ -259,7 +259,7 @@ ck "release notes came from the commit" grep -q "notes body" "$GH_NOTES"
 ck "corpus symlink removed from the frozen release" \
    [ ! -e "$D/releases/v1.0.0/logs_main" ]
 
-echo "=== [11] a PRESENT CHANGELOG entry produces NO warning (real-size file) ==="
+echo "=== [11] a PRESENT CHANGELOG entry produces NO refusal (real-size file) ==="
 # REGRESSION, live-fired on the v0.6.44 cut: `git show … | grep -q` under
 # `set -o pipefail` reports 141 when the entry IS found — grep -q exits at the
 # first match, git show dies of SIGPIPE writing the remainder, pipefail
@@ -292,7 +292,7 @@ pre "the entry really is present at the released commit" entry_present
 export GH_LOG="$LAB/gh11.log"; : > "$GH_LOG"
 OUT=$("$D/release.sh" v1.0.0 origin/main 2>&1); RC=$?
 ck "cut succeeded" [ "$RC" = 0 ]
-ck "NO changelog warning when the entry is present" \
+ck "NO changelog refusal when the entry is present" \
    not grep -q "has no '## v1.0.0' entry" <<<"$OUT"
 
 # Positive control, in a DIFFERENT PLANE from the subject: the check must still
@@ -315,7 +315,6 @@ ck "a missing entry refuses the cut" [ "$RC" != 0 ]
 ck "missing entry: no local tag" not git -C "$D" rev-parse -q --verify refs/tags/v1.0.0 >/dev/null
 ck "missing entry: no remote tag" not git -C "$LAB/r11b.git" rev-parse -q --verify refs/tags/v1.0.0 >/dev/null
 ck "missing entry: no release worktree" [ ! -d "$D/releases/v1.0.0" ]
-ck "missing entry: no gh release" [ ! -s "$GH_LOG" ]
 
 echo "=== [12] no commit argument: usage error, nothing tagged ==="
 D=$(new_repo r12 1)

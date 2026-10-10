@@ -34,8 +34,9 @@ hand-run instance, which is the thing you don't want on :7800. It still serves
 dev/scratch ports.
 
 **Legacy hand-run release model (pre-2026-07-03, still valid for dev/scratch):**
-`./release.sh vX.Y.Z <commit>` (`main`, `HEAD` or a sha — REQUIRED, no default) cuts a release — clean tree + CHANGELOG entry + test suite gated, tags, builds
-a `releases/<tag>` worktree, flips the `releases/current` symlink.
+`./release.sh vX.Y.Z <commit>` (`main`, `HEAD` or a sha — REQUIRED, no default)
+cuts a release — clean tree + CHANGELOG entry + test suite gated, tags, builds a
+`releases/<tag>` worktree, flips the `releases/current` symlink.
 `./run_release.sh` starts an instance from `releases/current` (default `PORT=7800`,
 `LOG_DIR`/`WARMTH_DB`/`OUT` pinned to the lab root; all three overridable, and off
 :7800 an explicit `LOG_DIR` is REQUIRED so a scratch arm can't write into the

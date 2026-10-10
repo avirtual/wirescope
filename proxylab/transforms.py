@@ -988,10 +988,9 @@ def _ws_resolve_actions(pairs):
 # STICKY PER-INSTANCE SPAWN MEMORY: we remember the resolved spawn pairs by the
 # stable per-instance key (x-claude-code-agent-id, present iff subagent) and
 # RE-APPLY them on later turns of the same instance. A later directive-bearing
-# turn UPDATES the memory (a fresh `keep` can still cancel). Keyed session_id ->
-# {agent_id: pairs} so the pinger sweep drops it with the session's other
-# instance state; transforms OWNS + mutates this (no gate but omit reads it).
-# See _ws_forget.
+# turn UPDATES the memory (a fresh `keep` can still cancel). Keyed by session_id
+# so the pinger sweep drops it with the session's other instance state;
+# transforms OWNS + mutates this. See _ws_forget.
 _WS_SPAWN_MEMORY = {}
 
 
