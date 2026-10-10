@@ -5,6 +5,16 @@ Convention: add the new version's entry at the top of the release-history sectio
 One entry per tag; a line per meaningful change; measurements inline where they justify the change.
 Deep rationale lives in the module docstrings and INTEGRATION.md / SUBSCRIBERS.md / WIRESCOPE.md — this file is the "what changed when" index.
 
+## v0.6.84 — 2026-10-10 — the standalone CLAUDE.md block is recognised everywhere; `release.sh` requires the commit to release
+
+- **Env relocation, `/_context` composition and `/_report` bust labels now recognise the standalone CLAUDE.md block** (`<system-reminder>\nCodebase and user instructions are shown below. …`, CLI ≥2.1.263). v0.6.80 taught only `omit claudemd` this shape; everything else still looked for a `# claudeMd` section, which no current request carries (in the last day's :7800 captures, 82 of 239 main-line requests had the standalone block and none had the section). Before this:
+  - `/_context` counted CLAUDE.md as `system`. On one lead-seat request, 3,280 tokens move from `system` to `claudemd`.
+  - Relocation anchored on the userEmail block, so CLAUDE.md lost its own cache breakpoint and the `Contents of /abs/path/CLAUDE.md` stamp went un-deduped, which cost cross-worktree prefix sharing.
+- **Visible on the wire:** relocation now treats the CLAUDE.md block plus the userEmail block right after it as one static run. The relocated `# Environment` tail goes after the run, and the run's last block (userEmail) carries a cache breakpoint: a fresh slot when fewer than 4 are in use, otherwise a migrated earlier message marker. Every request carrying the standalone block gets it, subagent spawns included. A `# claudeMd`-section bundle with no `# currentDate` now gets the breakpoint and the pathstamp dedupe too; old-shape requests that carry a date are byte-identical.
+- On the standalone shape the `# currentDate` strip searches only the CLI's userEmail block, never CLAUDE.md, so a column-0 `# currentDate` line in CLAUDE.md prose is no longer deleted. A spawn that omits or replaces `claudemd` (directly or by sticky replay) gets no breakpoint on the leftover userEmail block and never takes a donor marker for it (logged as `env_relocate.bundle_marker: skipped_ws_claudemd` when anything else was relocated).
+- **`release.sh` requires the commit to release** (`./release.sh vX.Y.Z main|HEAD|<sha>`). The `origin/main` default is gone: main is not pushed, so it was stale and cut v0.6.82 on 3-week-old code. A released commit whose CHANGELOG has no `## vX.Y.Z` entry now refuses the cut instead of warning.
+- `reviewer_levers.py` prices each round at its own prompt-length tier, so a dated Haiku 5.5 id no longer falls back to opus-5 and a round over 100k prompt tokens gets the long tier. `analyze_churn.py` weights its snapshot rate mean by prompt tokens. `[wirescope:…]` line matching is ASCII-only, so `[wırescope:…]` (dotless i) is plain text: before, it was applied and still forwarded to the model.
+
 ## v0.6.83 — 2026-10-10 — Sonnet 5.5 cache reads priced at $0.10/MTok
 
 - Sonnet 5.5 (`claude-sonnet-5-5`) cache reads are priced at $0.10/MTok (was $0.20), matching Claude Code 2.1.296, which made the same change to `/cost`, the status line and `--max-budget-usd`. The pricing page's model table still lists $0.20; its prompt-caching section says 0.05×. `claude-sonnet-5` stays at $0.20.
