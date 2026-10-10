@@ -284,6 +284,16 @@ def test_relocate_ws_claudemd_no_marker():
         t.WS_OMIT = saved
     check("ws omit claudemd with WS_OMIT=0 (omit will not run): marker still added",
           _msg0_marked(o) == [1])
+    o = _new_shape()
+    o["system"][1]["text"] += "\n[wirescope:omit claudemd]"
+    o["messages"].insert(0, {"role": "user", "content": "This session is being continued."})
+    o["messages"].insert(1, {"role": "assistant", "content": [{"type": "text", "text": "ok"}]})
+    t._relocate_env_to_tail(o)
+    t._ws_omit(o)
+    c = o["messages"][2]["content"]
+    check("ws omit claudemd, bundle past messages[0] (omit cannot drop it): marker still added",
+          c[0]["text"] == CLAUDEMD.replace("/Users/u/.claude/", "").replace("/Users/u/wt-feature-x/", "")
+          and c[1].get("cache_control") == _cc(), [b.get("cache_control") for b in c])
     o = _old_shape()
     o["messages"][0]["content"][1]["text"] = "[wirescope:omit claudemd]\n" + PROMPT
     t._relocate_env_to_tail(o)

@@ -435,7 +435,8 @@ def _relocate_env_to_tail(obj, agent_id=None):
     if has_claudemd:
         if any(b.get("cache_control") for b in run):
             bundle_marker = "already_marked"
-        elif standalone and WS_OMIT and "claudemd" in _ws_effective_actions(obj, agent_id=agent_id):
+        elif (standalone and mi == 0 and WS_OMIT
+              and "claudemd" in _ws_effective_actions(obj, agent_id=agent_id)):
             bundle_marker = "skipped_ws_claudemd"
         else:
             markers = _cache_markers(obj)
