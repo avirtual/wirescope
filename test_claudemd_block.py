@@ -205,6 +205,119 @@ def test_relocate_old_shape_unchanged():
           and "# userEmail" in c[0]["text"])
 
 
+def _no_stamp(cm=CLAUDEMD):
+    return cm.replace("/Users/u/.claude/", "").replace("/Users/u/wt-feature-x/", "")
+
+
+def _with_prompt(o, prompt):
+    o["messages"][0]["content"][-1]["text"] = prompt
+    return o
+
+
+def _msg0_marked(o):
+    return [i for i, b in enumerate(o["messages"][0]["content"]) if b.get("cache_control")]
+
+
+def test_relocate_new_shape_date_scope():
+    cm = _no_stamp().replace("# Project rules\n", "# Project rules\n# currentDate\nkeep this heading\n")
+    o = _new_shape(env=False, claudemd=cm)
+    t._relocate_env_to_tail(o)
+    tx = _texts(o)
+    check("date scope: column-0 # currentDate in CLAUDE.md prose kept byte-for-byte",
+          tx[0] == cm, tx[0][-200:])
+    ue = USEREMAIL.replace("a@b.c.\n", "a@b.c.\n# currentDate\nToday's date is 2026-10-10.\n")
+    o = _new_shape(env=False, claudemd=cm)
+    o["messages"][0]["content"][1]["text"] = ue
+    log = t._relocate_env_to_tail(o)
+    tx = _texts(o)
+    check("date scope: currentDate section in the run's userEmail block stripped",
+          "Today's date" not in tx[1] and "# currentDate" not in tx[1] and "# userEmail" in tx[1]
+          and log["stripped_date"] is True and tx[0] == cm and len(tx) == 3, tx)
+    saved = t.STRIP_CURRENT_DATE
+    t.STRIP_CURRENT_DATE = False
+    try:
+        o = _new_shape(env=False, claudemd=cm)
+        o["messages"][0]["content"][1]["text"] = ue
+        t._relocate_env_to_tail(o)
+        tx = _texts(o)
+    finally:
+        t.STRIP_CURRENT_DATE = saved
+    check("date scope, STRIP_CURRENT_DATE=0: userEmail's date relocated to the tail",
+          "Today's date" not in tx[1] and tx[2].count("Today's date is 2026-10-10.") == 1
+          and tx[0] == cm and tx[3] == PROMPT, tx)
+    o = _new_shape(env=False, claudemd=cm, useremail=False)
+    t._relocate_env_to_tail(o)
+    check("date scope, no userEmail: CLAUDE.md prose still untouched", _texts(o)[0] == cm)
+
+
+def test_relocate_ws_claudemd_no_marker():
+    o = _with_prompt(_new_shape(), "[wirescope:omit claudemd]\n" + PROMPT)
+    log = t._relocate_env_to_tail(o)
+    tx = _texts(o)
+    check("ws omit claudemd: env still relocated, no marker in messages[0]",
+          "# Environment" in tx[2] and "# Environment" not in o["system"][2]["text"]
+          and _msg0_marked(o) == [] and len(t._cache_markers(o)) == 3, log)
+    t._ws_omit(o)
+    c = o["messages"][0]["content"]
+    check("ws omit claudemd, after omit: forwarded userEmail carries no marker",
+          len(c) == 3 and c[0]["text"] == USEREMAIL and not any(b.get("cache_control") for b in c),
+          _texts(o))
+    o = _with_prompt(_new_shape(), "[wirescope:replace claudemd be brief]\n" + PROMPT)
+    t._relocate_env_to_tail(o)
+    check("ws replace claudemd: no marker in messages[0]", _msg0_marked(o) == [])
+    o = _with_prompt(_new_shape(msg_markers=2), "[wirescope:omit claudemd]\n" + PROMPT)
+    t._relocate_env_to_tail(o)
+    check("ws omit claudemd at budget: donor keeps its marker, none migrated",
+          o["messages"][2]["content"][-1].get("cache_control") == _cc() and _msg0_marked(o) == [])
+    o = _with_prompt(_new_shape(), "[wirescope:omit useremail]\n" + PROMPT)
+    t._relocate_env_to_tail(o)
+    check("ws omit useremail only: marker still added", _msg0_marked(o) == [1])
+    o = _with_prompt(_new_shape(), "[wirescope:omit claudemd]\n[wirescope:keep claudemd]\n" + PROMPT)
+    t._relocate_env_to_tail(o)
+    check("ws omit then keep claudemd: marker still added", _msg0_marked(o) == [1])
+    saved = t.WS_OMIT
+    t.WS_OMIT = False
+    try:
+        o = _with_prompt(_new_shape(), "[wirescope:omit claudemd]\n" + PROMPT)
+        t._relocate_env_to_tail(o)
+    finally:
+        t.WS_OMIT = saved
+    check("ws omit claudemd with WS_OMIT=0 (omit will not run): marker still added",
+          _msg0_marked(o) == [1])
+    o = _new_shape()
+    o["system"][1]["text"] += "\n[wirescope:omit claudemd]"
+    o["messages"].insert(0, {"role": "user", "content": "This session is being continued."})
+    o["messages"].insert(1, {"role": "assistant", "content": [{"type": "text", "text": "ok"}]})
+    t._relocate_env_to_tail(o)
+    t._ws_omit(o)
+    c = o["messages"][2]["content"]
+    check("ws omit claudemd, bundle past messages[0] (omit cannot drop it): marker still added",
+          c[0]["text"] == CLAUDEMD.replace("/Users/u/.claude/", "").replace("/Users/u/wt-feature-x/", "")
+          and c[1].get("cache_control") == _cc(), [b.get("cache_control") for b in c])
+    o = _old_shape()
+    o["messages"][0]["content"][1]["text"] = "[wirescope:omit claudemd]\n" + PROMPT
+    t._relocate_env_to_tail(o)
+    check("ws omit claudemd, old shape: unchanged, bundle still marked", _msg0_marked(o) == [0])
+
+
+def test_relocate_ws_claudemd_sticky_agent():
+    meta = {"user_id": json.dumps({"session_id": "sess-t27-sticky"})}
+    o1 = _with_prompt(_new_shape(), "[wirescope:omit claudemd]\n" + PROMPT)
+    o1["metadata"] = meta
+    t._relocate_env_to_tail(o1, agent_id="agent-t27")
+    o2 = _new_shape()
+    o2["metadata"] = meta
+    o2["messages"][0]["content"][-1]["text"] = "continue"
+    t._relocate_env_to_tail(o2, agent_id="agent-t27")
+    check("ws omit claudemd, continuation turn of the same agent: no marker",
+          _msg0_marked(o2) == [], _msg0_marked(o2))
+    o3 = _new_shape()
+    o3["metadata"] = meta
+    t._relocate_env_to_tail(o3)
+    check("ws omit claudemd remembered per agent only: main line still marked",
+          _msg0_marked(o3) == [1])
+
+
 def test_block_label():
     check("report label: standalone block", report._block_label({"type": "text", "text": CLAUDEMD})
           == "claudeMd bundle")
@@ -224,6 +337,9 @@ if __name__ == "__main__":
     test_relocate_new_shape_no_useremail()
     test_relocate_new_shape_budget()
     test_relocate_old_shape_unchanged()
+    test_relocate_new_shape_date_scope()
+    test_relocate_ws_claudemd_no_marker()
+    test_relocate_ws_claudemd_sticky_agent()
     test_block_label()
     if FAILS:
         print(f"{len(FAILS)} FAILED")

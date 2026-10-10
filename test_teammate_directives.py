@@ -199,6 +199,10 @@ r, sent, fwd, rec, out = post(DIRS_BODY)
 check("200 from the stub", r.status_code == 200, r.status_code)
 check("omit claudemd removes the CLAUDE.md block", not has_claudemd(fwd), blocks(fwd)[:1])
 check("omit useremail removes the email section", not has_email(fwd))
+check("omit claudemd: relocate places no marker, none forwarded in messages[0]",
+      "env_relocate" not in rec
+      and not any(b.get("cache_control") for b in fwd["messages"][0]["content"]),
+      (rec.get("env_relocate"), [b.get("cache_control") for b in fwd["messages"][0]["content"]]))
 check("ws_omit records both as omitted, nothing missed",
       rec.get("ws_omit", {}).get("omitted") == ["claudemd", "useremail"]
       and rec["ws_omit"].get("missed") == [], rec.get("ws_omit"))
@@ -412,6 +416,10 @@ check("CLI Task subagent: same-fingerprint directive-less turn replays omit clau
       not has_claudemd(fwd) and rec.get("ws_omit", {}).get("omitted") == ["claudemd"], rec.get("ws_omit"))
 check("CLI Task subagent: same-fingerprint directive-less turn replays the tool trim",
       [t["name"] for t in fwd["tools"]] == ["Bash", "Read"], [t["name"] for t in fwd["tools"]])
+check("CLI Task subagent: replayed omit claudemd leaves no relocate marker in messages[0]",
+      "env_relocate" not in rec
+      and not any(b.get("cache_control") for b in fwd["messages"][0]["content"]),
+      (rec.get("env_relocate"), [b.get("cache_control") for b in fwd["messages"][0]["content"]]))
 
 transforms_mod.WS_OMIT_DEFAULT = ["useremail"]
 r, sent, fwd, rec, out = post(spawn(""), agent_id=TM_AID)
