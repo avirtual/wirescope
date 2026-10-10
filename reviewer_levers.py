@@ -47,8 +47,8 @@ from proxylab import billing
 M = 1e-6
 
 
-def price(model):
-    p = billing.PRICES.get(model) or billing.PRICES.get("claude-opus-5")
+def price(model, prompt_tokens=None):
+    p = billing._price_for(model, prompt_tokens=prompt_tokens) or billing.PRICES.get("claude-opus-5")
     return (p["in"] * M, p["out"] * M, p["cache_write_5m"] * M, p["cache_read"] * M)
 
 
@@ -91,12 +91,15 @@ class Round:
         d = (su or {}).get("output_tokens_details") or {}
         self.think = d.get("thinking_tokens") or 0
 
+    def prompt_tokens(self):
+        return self.inp + self.cr + self.cw
+
     def cost(self):
-        i, o, w, r = price(self.model)
+        i, o, w, r = price(self.model, self.prompt_tokens())
         return self.inp * i + self.cr * r + self.cw * w + self.out * o
 
     def bucket(self):
-        i, o, w, r = price(self.model)
+        i, o, w, r = price(self.model, self.prompt_tokens())
         return {"input": self.inp * i, "cache_read": self.cr * r,
                 "cache_write": self.cw * w,
                 "output_think": self.think * o,

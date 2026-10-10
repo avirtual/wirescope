@@ -3,16 +3,16 @@
 # as a frozen worktree under releases/<version>, then point releases/current
 # at it.
 #
-#   ./release.sh v0.1.0              # releases origin/main (the reviewed, published state)
+#   ./release.sh v0.1.0 main         # releases local main
 #   ./release.sh v0.1.0 HEAD         # releases your local HEAD, ancestors included
 #   ./release.sh v0.1.0 <sha|ref>    # releases exactly that commit
 #
 # WHY the commit is named rather than inherited: this script publishes to a
 # PUBLIC repo. It used to tag HEAD and `git push origin HEAD "$VERSION"`, so
 # whatever happened to sit on local main — a half-finished commit of your own,
-# anything a peer left in the tree — auto-published at the next cut. Defaulting
-# to origin/main means the default release is bytes that are already public,
-# and shipping anything else requires saying its name.
+# anything a peer left in the tree — auto-published at the next cut. There is
+# NO default: it once defaulted to origin/main, which is never pushed (only tags
+# are) and so is stale — a bare `./release.sh v0.6.82` cut 3-week-old code.
 #
 # Everything the cut inspects (tests, CHANGELOG entry, GitHub release notes) is
 # read from the RELEASED COMMIT, never from the working tree. Reading them from
@@ -27,15 +27,20 @@ set -euo pipefail
 cd "$(dirname "$0")"
 ROOT="$PWD"
 
-VERSION="${1:?usage: ./release.sh vX.Y.Z [commit-ish, default origin/main]}"
-COMMITISH="${2:-origin/main}"
+VERSION="${1:-}"
+COMMITISH="${2:-}"
+if [ -z "$VERSION" ] || [ -z "$COMMITISH" ]; then
+  echo "usage: ./release.sh vX.Y.Z <commit-ish>   (main, HEAD or a sha)" >&2
+  echo "ERROR: the commit to release is REQUIRED — there is no default. origin/main is never" >&2
+  echo "       pushed (only tags are), so it is stale; name exactly what ships." >&2
+  exit 2
+fi
 
 # Deliberately NO `git fetch`: what ships must not depend on a network call
-# made mid-cut. origin/main is whatever you last fetched, and the resolved
-# sha + subject are printed below so a stale ref is visible rather than silent.
+# made mid-cut. The resolved sha + subject are printed below so what ships is
+# visible rather than silent.
 COMMIT="$(git rev-parse -q --verify "$COMMITISH^{commit}")" || {
   echo "ERROR: cannot resolve '$COMMITISH' to a commit." >&2
-  echo "       (if origin/main is missing, fetch once or name a commit explicitly)" >&2
   exit 1
 }
 
@@ -80,20 +85,21 @@ fi
 # that catches it (it cuts with every tracked file mangled in the tree).
 # ────────────────────────────────────────────────────────────────────────────
 
-# A release should tell its story: warn (don't block) when the RELEASED
-# COMMIT's CHANGELOG.md has no entry for the version being cut.
+# A release must tell its story: refuse when the RELEASED COMMIT's
+# CHANGELOG.md has no entry for the version being cut.
 #
 # NOT a pipeline, deliberately. `git show … | grep -q` under `set -o pipefail`
 # reports 141 whenever the entry IS found: grep -q exits at the first match,
 # git show dies of SIGPIPE writing the rest, and pipefail surfaces that as the
-# pipeline's status. Inverted by `!`, the warning then fires in BOTH cases —
+# pipeline's status. Inverted by `!`, the check then fired in BOTH cases —
 # the check could not come back clean on any CHANGELOG larger than the pipe
 # buffer, which is every real one (ours: 62 KB). Live-fired on the v0.6.44 cut
 # while the entry was present two lines from the top. Read the blob into a
 # variable and match a herestring: no upstream process, so nothing to SIGPIPE.
 CHANGELOG_AT_COMMIT="$(git show "$COMMIT:CHANGELOG.md" 2>/dev/null || true)"
 if ! grep -q "^## $VERSION\b" <<<"$CHANGELOG_AT_COMMIT"; then
-  echo "WARNING: CHANGELOG.md at $COMMITISH has no '## $VERSION' entry — add one (top of file) so the release is self-describing." >&2
+  echo "ERROR: CHANGELOG.md at $COMMITISH has no '## $VERSION' entry — add one (top of file) and commit it; nothing tagged." >&2
+  exit 1
 fi
 
 mkdir -p releases

@@ -369,7 +369,9 @@ check("turn 1: omit claudemd + tools apply",
       not has_claudemd(fwd) and [t["name"] for t in fwd["tools"]] == ["Bash", "Read"],
       (blocks(fwd)[:1], [t["name"] for t in fwd["tools"]]))
 t2 = compacted(spawn("", session=sid_of(t1)))
-check("post-compact body carries no spawn block", not writer_mod._ws_spawn_pairs(t2))
+check("post-compact body carries no spawn block, same fingerprint as turn 1",
+      not writer_mod._ws_spawn_pairs(t2)
+      and writer_mod._billing_fingerprint(t2) == writer_mod._billing_fingerprint(t1))
 r, sent, fwd, rec, out = post(t2, agent_id=TM_AID)
 check("a wrapped spawn's directives are not remembered for a later unwrapped turn",
       has_claudemd(fwd) and fwd["tools"] == t2["tools"] and "ws_omit" not in rec,
@@ -442,7 +444,14 @@ def sys_blocks(fwd):
     return [b["text"] for b in fwd["system"]]
 
 
-r, sent, fwd, rec, out = post(body_spawn("[wirescope:omit useremail]\n" + PROSE))
+def parsed_eq_stripped(body, rec):
+    return len(writer_mod._ws_body_pairs(body)) == (rec.get("ws_strip") or {}).get("stripped", 0)
+
+
+l1 = body_spawn("[wirescope:omit useremail]\n" + PROSE)
+r, sent, fwd, rec, out = post(l1)
+check("block-2 line-1 omit useremail: parse count equals ws_strip.stripped",
+      parsed_eq_stripped(l1, rec), (writer_mod._ws_body_pairs(l1), rec.get("ws_strip")))
 check("block-2 line-1 omit useremail: # userEmail is gone from the forwarded body",
       not has_email(fwd), blocks(fwd)[1][:160])
 check("block-2 line-1 omit useremail: ws_omit.omitted == ['useremail']",
@@ -464,14 +473,29 @@ check("block-2 line-1 agent-name: the directive line is stripped from the wire",
 
 first, rest = PROSE.split("\n", 1)
 for tag, block2 in (("newline-led", "\n[wirescope:omit useremail]\n" + PROSE),
-                    ("mid-block", first + "\n[wirescope:omit useremail]\n" + rest),
+                    ("after-prose", first + "\n[wirescope:omit useremail]\n" + rest),
+                    ("mid-block", first + "\n[wirescope:omit useremail]\nmore prose\n"),
                     ("upper-case", "[WIRESCOPE:omit useremail]\n" + PROSE)):
-    r, sent, fwd, rec, out = post(body_spawn(block2))
+    bs = body_spawn(block2)
+    r, sent, fwd, rec, out = post(bs)
+    check(f"{tag} body directive: parse count equals ws_strip.stripped",
+          parsed_eq_stripped(bs, rec), (writer_mod._ws_body_pairs(bs), rec.get("ws_strip")))
     check(f"{tag} body directive still parses and omits",
           not has_email(fwd) and (rec.get("ws_omit") or {}).get("omitted") == ["useremail"],
           rec.get("ws_omit"))
     check(f"{tag} body directive is stripped from the wire",
           "wirescope:" not in json.dumps(fwd["system"]).lower(), rec.get("ws_strip"))
+
+for line in ("[w\u0131rescope:omit useremail]", "[wirescope:\u017ftrip-tools Bash]"):
+    check(f"non-ASCII case fold does not parse as a directive: {line!r}",
+          writer_mod._ws_directive_pairs(line) == [], writer_mod._ws_directive_pairs(line))
+dotless = "[w\u0131rescope:omit useremail]\n" + PROSE
+dl = body_spawn(dotless)
+r, sent, fwd, rec, out = post(dl)
+check("dotless-i body line: not a directive, nothing omitted",
+      has_email(fwd) and "ws_omit" not in rec, rec.get("ws_omit"))
+check("dotless-i body line: stays on the wire, parse count equals ws_strip.stripped",
+      sys_blocks(fwd)[2] == dotless and parsed_eq_stripped(dl, rec), (rec.get("ws_strip"), sys_blocks(fwd)[2][:80]))
 
 inline = "foo [wirescope:omit useremail]\n" + PROSE
 r, sent, fwd, rec, out = post(body_spawn(inline))

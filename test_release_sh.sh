@@ -96,14 +96,14 @@ new_repo() { # new_repo <name> <tests-pass:1|0>
   echo "$d"
 }
 
-echo "=== [1] default target is origin/main, NOT local HEAD ==="
+echo "=== [1] explicit origin/main releases origin/main, NOT local HEAD ==="
 D=$(new_repo r1 1)
 echo "SECRET-UNREVIEWED" > "$D/leak.txt"
 git -C "$D" add -A; git -C "$D" commit -qm "unreviewed local commit"
 LOCAL_HEAD=$(git -C "$D" rev-parse HEAD)
 ORIGIN_MAIN=$(git -C "$D" rev-parse origin/main)
 export GH_LOG="$LAB/gh1.log"; : > "$GH_LOG"
-OUT=$("$D/release.sh" v1.0.0 2>&1); RC=$?
+OUT=$("$D/release.sh" v1.0.0 origin/main 2>&1); RC=$?
 ck "cut succeeded" [ "$RC" = 0 ]
 TAGGED=$(git -C "$D" rev-parse "v1.0.0^{commit}")
 ck "tag points at origin/main, not local HEAD" [ "$TAGGED" = "$ORIGIN_MAIN" ]
@@ -139,14 +139,14 @@ echo "=== [4] dirty tree IRRELEVANT when a different commit ships ==="
 D=$(new_repo r4 1)
 echo "dirty-uncommitted" > "$D/scratch.txt"
 export GH_LOG="$LAB/gh4.log"; : > "$GH_LOG"
-OUT=$("$D/release.sh" v1.0.0 2>&1); RC=$?
+OUT=$("$D/release.sh" v1.0.0 origin/main 2>&1); RC=$?
 ck "cut proceeded" [ "$RC" = 0 ]
 ck "dirty file not in release" [ ! -f "$D/releases/v1.0.0/scratch.txt" ]
 
 echo "=== [5] failing tests: nothing tagged, nothing pushed, no gh ==="
 D=$(new_repo r5 0)
 export GH_LOG="$LAB/gh5.log"; : > "$GH_LOG"
-OUT=$("$D/release.sh" v1.0.0 2>&1); RC=$?
+OUT=$("$D/release.sh" v1.0.0 origin/main 2>&1); RC=$?
 ck "cut failed" [ "$RC" != 0 ]
 ck "no local tag" not git -C "$D" rev-parse -q --verify refs/tags/v1.0.0 >/dev/null
 ck "no remote tag" not git -C "$LAB/r5.git" rev-parse -q --verify refs/tags/v1.0.0 >/dev/null
@@ -164,13 +164,13 @@ pre "released commit differs from HEAD (else the dirty/HEAD path fires instead)"
 head_test_fails() { ( cd "$D" && ! python3 test_a.py >/dev/null 2>&1 ); }
 pre "the test really is broken at HEAD" head_test_fails
 export GH_LOG="$LAB/gh6.log"; : > "$GH_LOG"
-OUT=$("$D/release.sh" v1.0.0 2>&1); RC=$?
+OUT=$("$D/release.sh" v1.0.0 origin/main 2>&1); RC=$?
 ck "test broken at HEAD does not fail a cut of origin/main" [ "$RC" = 0 ]
 # positive control: same setup, but broken at the RELEASED COMMIT -> must fail
 D=$(new_repo r6c 1)
 printf 'raise SystemExit(1)\n' > "$D/test_a.py"
 git -C "$D" add -A; git -C "$D" commit -qm "break the test"; git -C "$D" push -q origin main
-OUT=$("$D/release.sh" v1.0.0 2>&1); RC=$?
+OUT=$("$D/release.sh" v1.0.0 origin/main 2>&1); RC=$?
 ck "POSITIVE CONTROL: broken RELEASED test does fail the cut" [ "$RC" != 0 ]
 
 echo "=== [7] release notes come from the released commit ==="
@@ -183,7 +183,7 @@ changelogs_differ() { ! git -C "$D" diff --quiet origin/main HEAD -- CHANGELOG.m
 pre "the two CHANGELOGs actually differ" changelogs_differ
 export GH_LOG="$LAB/gh7.log"; : > "$GH_LOG"
 export GH_NOTES="$LAB/notes7.txt"; : > "$GH_NOTES"
-"$D/release.sh" v1.0.0 >/dev/null 2>&1
+"$D/release.sh" v1.0.0 origin/main >/dev/null 2>&1
 ck "gh invoked" grep -q "release create" "$GH_LOG"
 pre "notes were actually captured (else the content checks read an empty file)" \
    [ -s "$GH_NOTES" ]
@@ -194,7 +194,7 @@ echo "=== [8] unpushed tag => GitHub release SKIPPED (no remote-side tagging) ==
 D=$(new_repo r8 1)
 git -C "$D" remote set-url origin "$LAB/does-not-exist.git"
 export GH_LOG="$LAB/gh8.log"; : > "$GH_LOG"
-OUT=$("$D/release.sh" v1.0.0 2>&1); RC=$?
+OUT=$("$D/release.sh" v1.0.0 origin/main 2>&1); RC=$?
 ck "local cut still succeeds offline" [ "$RC" = 0 ]
 ck "push failure reported" grep -q "push failed" <<<"$OUT"
 ck "gh NOT invoked (would tag remote default branch)" [ ! -s "$GH_LOG" ]
@@ -232,7 +232,7 @@ pre "released commit differs from HEAD (else the dirty-tree refusal fires)" \
    [ "$(git -C "$D" rev-parse origin/main)" != "$(git -C "$D" rev-parse HEAD)" ]
 export GH_LOG="$LAB/gh10.log"; : > "$GH_LOG"
 export GH_NOTES="$LAB/notes10.txt"; : > "$GH_NOTES"
-OUT=$("$D/release.sh" v1.0.0 2>&1); RC=$?
+OUT=$("$D/release.sh" v1.0.0 origin/main 2>&1); RC=$?
 ck "cut succeeds with a fully mangled working tree" [ "$RC" = 0 ]
 # The poison test EXITS 1, so "the gate never ran it" is carried by the cut
 # succeeding at all — asserting only that the file is absent from the worktree
@@ -251,7 +251,7 @@ pre "released CHANGELOG exists (else the next check passes on a missing file)" \
    [ -f "$D/releases/v1.0.0/CHANGELOG.md" ]
 ck "released worktree has the COMMITTED changelog" \
    not grep -q "MANGLED-TREE-CONTENT" "$D/releases/v1.0.0/CHANGELOG.md"
-ck "no CHANGELOG warning (the check read the commit, not the mangled tree)" \
+ck "no CHANGELOG refusal (the check read the commit, not the mangled tree)" \
    not grep -q "has no '## v1.0.0' entry" <<<"$OUT"
 pre "notes were captured (else both note checks read an empty file)" [ -s "$GH_NOTES" ]
 ck "release notes free of tree content" not grep -q "MANGLED-TREE-CONTENT" "$GH_NOTES"
@@ -259,7 +259,7 @@ ck "release notes came from the commit" grep -q "notes body" "$GH_NOTES"
 ck "corpus symlink removed from the frozen release" \
    [ ! -e "$D/releases/v1.0.0/logs_main" ]
 
-echo "=== [11] a PRESENT CHANGELOG entry produces NO warning (real-size file) ==="
+echo "=== [11] a PRESENT CHANGELOG entry produces NO refusal (real-size file) ==="
 # REGRESSION, live-fired on the v0.6.44 cut: `git show … | grep -q` under
 # `set -o pipefail` reports 141 when the entry IS found — grep -q exits at the
 # first match, git show dies of SIGPIPE writing the remainder, pipefail
@@ -290,9 +290,9 @@ pre "fixture CHANGELOG exceeds the 64 KiB pipe buffer (else no SIGPIPE is possib
 entry_present() { grep -q "^## v1.0.0" <<<"$(git -C "$D" show origin/main:CHANGELOG.md)"; }
 pre "the entry really is present at the released commit" entry_present
 export GH_LOG="$LAB/gh11.log"; : > "$GH_LOG"
-OUT=$("$D/release.sh" v1.0.0 2>&1); RC=$?
+OUT=$("$D/release.sh" v1.0.0 origin/main 2>&1); RC=$?
 ck "cut succeeded" [ "$RC" = 0 ]
-ck "NO changelog warning when the entry is present" \
+ck "NO changelog refusal when the entry is present" \
    not grep -q "has no '## v1.0.0' entry" <<<"$OUT"
 
 # Positive control, in a DIFFERENT PLANE from the subject: the check must still
@@ -308,10 +308,34 @@ git -C "$D" push -q origin main
 entry_absent() { ! grep -q "^## v1.0.0" <<<"$(git -C "$D" show origin/main:CHANGELOG.md)"; }
 pre "the entry really is ABSENT at the released commit" entry_absent
 export GH_LOG="$LAB/gh11b.log"; : > "$GH_LOG"
-OUT=$("$D/release.sh" v1.0.0 2>&1); RC=$?
-ck "POSITIVE CONTROL: warning DOES fire on a same-size file with no entry" \
+OUT=$("$D/release.sh" v1.0.0 origin/main 2>&1); RC=$?
+ck "POSITIVE CONTROL: refusal DOES fire on a same-size file with no entry" \
    grep -q "has no '## v1.0.0' entry" <<<"$OUT"
-ck "a missing entry still only warns, never blocks the cut" [ "$RC" = 0 ]
+ck "a missing entry refuses the cut" [ "$RC" != 0 ]
+ck "missing entry: no local tag" not git -C "$D" rev-parse -q --verify refs/tags/v1.0.0 >/dev/null
+ck "missing entry: no remote tag" not git -C "$LAB/r11b.git" rev-parse -q --verify refs/tags/v1.0.0 >/dev/null
+ck "missing entry: no release worktree" [ ! -d "$D/releases/v1.0.0" ]
+
+echo "=== [12] no commit argument: usage error, nothing tagged ==="
+D=$(new_repo r12 1)
+pre "origin/main resolves (else a refusal could come from resolution, not the missing arg)" \
+   git -C "$D" rev-parse -q --verify "origin/main^{commit}" >/dev/null
+export GH_LOG="$LAB/gh12.log"; : > "$GH_LOG"
+OUT=$("$D/release.sh" v1.0.0 2>&1); RC=$?
+ck "bare version is refused" [ "$RC" != 0 ]
+ck "message says the commit is required" grep -q "REQUIRED" <<<"$OUT"
+ck "message names main, HEAD or a sha" grep -q "main, HEAD or a sha" <<<"$OUT"
+ck "refused before announcing a release" not grep -q "releasing v1.0.0" <<<"$OUT"
+ck "no local tag" not git -C "$D" rev-parse -q --verify refs/tags/v1.0.0 >/dev/null
+ck "no remote tag" not git -C "$LAB/r12.git" rev-parse -q --verify refs/tags/v1.0.0 >/dev/null
+ck "no release worktree" [ ! -d "$D/releases/v1.0.0" ]
+ck "no gh release" [ ! -s "$GH_LOG" ]
+OUT=$("$D/release.sh" 2>&1); RC=$?
+ck "no arguments at all is refused" [ "$RC" != 0 ]
+ck "no-argument refusal prints usage" grep -q "usage: ./release.sh vX.Y.Z <commit-ish>" <<<"$OUT"
+OUT=$("$D/release.sh" v1.0.0 "" 2>&1); RC=$?
+ck "empty commit argument is refused" [ "$RC" != 0 ]
+ck "empty argument: no local tag" not git -C "$D" rev-parse -q --verify refs/tags/v1.0.0 >/dev/null
 
 echo
 echo "PASS=$PASS FAIL=$FAIL"

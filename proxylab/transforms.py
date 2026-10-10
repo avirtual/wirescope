@@ -986,16 +986,12 @@ def _ws_resolve_actions(pairs):
     return actions
 
 
-# STICKY PER-INSTANCE SPAWN MEMORY: spawn-position directives only sit at the
-# strict HEAD of messages[0] on a subagent's FIRST turn; on any continuation turn
-# that block is a follow-up / <local-command-caveat> / compaction summary, so
-# _ws_spawn_pairs sees nothing and the omitted sections (esp. # claudeMd) RETURN.
-# We remember the resolved spawn pairs by the stable per-instance key
-# (x-claude-code-agent-id, present iff subagent) and RE-APPLY them on later turns
-# of the same instance. A later directive-bearing turn UPDATES the memory (a
-# fresh `keep` can still cancel). Keyed session_id -> {agent_id: pairs} so the
-# pinger sweep drops it with the session's other instance state; transforms OWNS
-# + mutates this (no gate but omit reads it). See _ws_forget.
+# STICKY PER-INSTANCE SPAWN MEMORY: we remember the resolved spawn pairs by the
+# stable per-instance key (x-claude-code-agent-id, present iff subagent) and
+# RE-APPLY them on later turns of the same instance. A later directive-bearing
+# turn UPDATES the memory (a fresh `keep` can still cancel). Keyed by session_id
+# so the pinger sweep drops it with the session's other instance state;
+# transforms OWNS + mutates this. See _ws_forget.
 _WS_SPAWN_MEMORY = {}
 
 
@@ -1017,9 +1013,9 @@ def _ws_merged_pairs(obj, agent_id=None):
     one stream — section verbs via _ws_resolve_actions, tool verbs via
     _ws_resolve_tools — so precedence + stickiness live in exactly one place.
 
-    Only ever remembered/replayed for
-    a real subagent instance (the main line has no agent_id, so it is never
-    sticky; a non-subagent is never touched even if some header leaked through)."""
+    Only ever remembered/replayed for a real subagent instance (the main line
+    has no agent_id, so it is never sticky; a non-subagent is never touched
+    even if some header leaked through)."""
     pairs = []
     # Fingerprint-backed subagent check (NOT the raw billing flag): a parent turn
     # that leaked cc_is_subagent=true + a stale agent-id must NOT pick up the

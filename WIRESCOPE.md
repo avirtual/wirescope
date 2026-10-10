@@ -66,7 +66,7 @@ It is a report only: nothing forwarded changes because of it. Only `messages[0]`
 
 **Persistence (sticky per instance).** The proxy **remembers** the resolved spawn directives per instance — keyed by the `x-claude-code-agent-id` header (present iff subagent, stable across that instance's turns) — and **re-applies** them on every later turn of the same instance, so an `omit`/`replace`/`keep` declared at spawn holds for the life of the subagent.
 A later turn that carries a fresh directive at the head **updates** the memory (a new `[wirescope:keep …]` cancels an earlier `omit`). The memory is in-memory, session-scoped, and swept with the session's other per-instance state. The main line carries no `agent-id`, so it is never made sticky.
-A teammate-wrapped spawn's directives are read fresh from the `<teammate-message>` wrapper on every turn and are never remembered.
+A teammate-wrapped spawn's directives are read fresh from the `<teammate-message>` wrapper on every turn and are never kept in this per-instance memory.
 
 Spawn directives are **capability-gated** (`WS_SPAWN_DIRECTIVES`, default on; `=0` disables all message-content directive parsing). Body directives don't read message content and are unaffected.
 
@@ -161,7 +161,7 @@ This is the largest token lever wirescope offers: the default roster is ~33 tool
 ```
 
 Names are matched **case-insensitively** with the same liberal separator as `omit` (comma and/or whitespace), so `strip-tools bash webfetch` parses.
-Like `omit`, the directive is read only from the system **body** or the **spawn-prompt head** (never message content → unforgeable), and is **sticky** per instance (persists past turn 1, see *Persistence*).
+Like `omit`, the directive is read only from the system **body** or the **spawn-prompt head** (never message content → unforgeable), and is **sticky** per instance (see *Persistence*).
 Gated by `WS_STRIP_TOOLS` (default on; `=0` is the deployment kill-switch).
 Fail-safe: a name that matches no tool in the roster is a logged **miss**, never an over-strip.
 
@@ -220,7 +220,7 @@ A consumer sees whether it's on via `capabilities.wirescope.spawner_hint`.
 - **System prefix untouched (net).** The only system-body change is the *removal* of body directive lines; deterministic per type, so spawns of one agent still share a system prefix. `messages[0]` (where `omit` and the spawn strip act) sits *after* the system/tools cache breakpoints, so a change there never busts the expensive prefix.
 - **Within-instance message cache stays coherent.** All strips are deterministic, so an instance's `messages[0]` is byte-stable across its turns.
 - **No transcript desync.** It's request-side and idempotent: the CLI rebuilds context locally each turn; the proxy re-applies the same strip in-flight, leaving the client's transcript untouched.
-- **The one invariant:** the strip must fire on every forwarded turn. A **body** directive rides `system[]` every turn, so it's automatic. A **spawn** directive is only at the `messages[0]` head on turn 1, so the proxy makes it sticky — it remembers the resolved spawn directives per `x-claude-code-agent-id` and re-applies them on every later turn of that instance (see *Persistence* above). Deterministic re-application keeps `messages[0]` byte-stable across the instance's turns.
+- **The one invariant:** the strip must fire on every forwarded turn. A **body** directive rides `system[]` every turn, so it's automatic. A **spawn** directive is sticky — the proxy remembers the resolved spawn directives per `x-claude-code-agent-id` and re-applies them on every later turn of that instance (see *Persistence* above). Deterministic re-application keeps `messages[0]` byte-stable across the instance's turns.
 - **Behavior-affecting, by design.** Omitting `claudeMd`/`userEmail` removes real context the agent would otherwise see. That's the author's/spawner's opt-in call. (Side note: it also tends to *reduce* fable refusal-classifier hits, since claudeMd content is a common trigger.)
 - **Tool-trim reshapes the prefix — but to a net win.** Unlike the section verbs, `tools[]` sits *in front of* the first cache breakpoint, so trimming it changes the cached prefix. Because the trim is deterministic and sticky (the same roster every turn of the instance), the *smaller* set just becomes the stable cached prefix: turn 1 writes a shorter prefix, every later turn reads it. The win is the recurring per-turn carriage of the dropped tools, not a one-off. (Inconsistent trimming would bust the cache each turn — which is exactly why stickiness is load-bearing here.)
 
