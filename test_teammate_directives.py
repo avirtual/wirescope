@@ -240,8 +240,18 @@ raw_in = json.dumps(plain).encode()
 r, sent, fwd, rec, out = post(plain)
 check("the teammate prompt block forwards byte-identical",
       prompt(fwd) == plain["messages"][0]["content"][PROMPT_IDX]["text"])
-check("messages[] forwards byte-identical",
+fwd_m0 = fwd["messages"][0]["content"]
+check("relocate marks the CLAUDE.md run's last block (userEmail), nothing else",
+      rec.get("env_relocate", {}).get("bundle_marker") == "added"
+      and fwd_m0[1].pop("cache_control", None) == {"type": "ephemeral"}, rec.get("env_relocate"))
+check("messages[] otherwise forwards byte-identical",
       json.dumps(fwd["messages"]) == json.dumps(plain["messages"]))
+transforms_mod.PASSTHROUGH = True
+r, sent, fwd_pt, rec_pt, out = post(spawn(""))
+transforms_mod.PASSTHROUGH = False
+check("WIRESCOPE_PASSTHROUGH: no relocate, CLAUDE.md run forwarded unmarked",
+      "env_relocate" not in rec_pt
+      and json.dumps(fwd_pt["messages"]) == json.dumps(plain["messages"]), rec_pt.get("env_relocate"))
 check("tools[] forwards untouched", fwd["tools"] == plain["tools"])
 check("no ws_* transform recorded, no warning",
       not any(k in rec for k in ("ws_omit", "ws_tools", "ws_strip_spawn", "ws_directives_ignored"))
