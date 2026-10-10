@@ -55,7 +55,7 @@ here reverts the deployment model (the 2026-07-15 rogue-instance bug) and busts
 every warm cache prefix in flight.
 
 To DEPLOY a release under the managed model, you do not run this script at all:
-  ./release.sh vX.Y.Z          # tag + push to origin avirtual/wirescope
+  ./release.sh vX.Y.Z main     # tag + push to origin avirtual/wirescope
   then tell clodex which tag to vendor (it re-runs its own vendor script).
 
 To run a hand-managed instance for dev/scratch, pick a free port:
@@ -71,7 +71,7 @@ fi
 
 # --- normal path -----------------------------------------------------------
 if [ ! -e releases/current ]; then
-  echo "ERROR: no releases/current — cut one first: ./release.sh vX.Y.Z" >&2
+  echo "ERROR: no releases/current — cut one first: ./release.sh vX.Y.Z <commit>" >&2
   exit 1
 fi
 
