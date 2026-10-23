@@ -445,14 +445,22 @@ def _label(gk):
     return " / ".join("—" if v is None else (v or "(none)") for v in gk)
 
 
-def _bucket_start(hour, bucket):
-    ts = hour * 3600
+def _bucket_start(ts, bucket):
     if bucket == "hour":
-        return ts
+        return int(ts // 3600 * 3600)
     lt = time.localtime(ts)
     d = datetime.date(lt.tm_year, lt.tm_mon, lt.tm_mday)
     if bucket == "week":
         d -= datetime.timedelta(days=lt.tm_wday)
+    return int(time.mktime(d.timetuple()))
+
+
+def _bucket_next(start, bucket):
+    if bucket == "hour":
+        return start + 3600
+    lt = time.localtime(start)
+    d = datetime.date(lt.tm_year, lt.tm_mon, lt.tm_mday) + datetime.timedelta(
+        days=7 if bucket == "week" else 1)
     return int(time.mktime(d.timetuple()))
 
 
@@ -601,7 +609,7 @@ def query(params, now=None):
             g["split"][sv] = g["split"].get(sv, 0.0) + usd
         b = bmemo.get(r[0])
         if b is None:
-            b = bmemo[r[0]] = _bucket_start(r[0], bucket)
+            b = bmemo[r[0]] = _bucket_start(r[0] * 3600, bucket)
         sb = series.setdefault(b, {})
         sb[gk] = sb.get(gk, 0.0) + usd
     total_usd = total["c"][COUNTERS.index("est_usd")]

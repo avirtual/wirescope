@@ -646,10 +646,13 @@ def _session_filters(q):
             "hide_ended": q.get("ended") in ("0", "no", "false")}
 
 
+def _costs_error_html(params, err):
+    return views_mod._render_costs_html(params, None, error=str(err),
+                                        presets=costs_mod.presets())
+
+
 async def _costs_error_page(params, err):
-    return Response(views_mod._render_costs_html(
-                        params, None, error=str(err),
-                        presets=await run_in_threadpool(costs_mod.presets)),
+    return Response(await run_in_threadpool(_costs_error_html, params, err),
                     status_code=400, media_type="text/html; charset=utf-8")
 
 
@@ -912,8 +915,8 @@ async def handler(request: Request) -> Response:
             return Response(json.dumps({"error": str(e)}), status_code=400,
                             media_type="application/json")
         if page:
-            return Response(views_mod._render_costs_html(params, res,
-                                                         presets=res["presets"]),
+            return Response(await run_in_threadpool(views_mod._render_costs_html,
+                                                    params, res, res["presets"]),
                             media_type="text/html; charset=utf-8")
         return Response(json.dumps(res, indent=2), media_type="application/json")
 
@@ -929,15 +932,15 @@ async def handler(request: Request) -> Response:
             return Response(json.dumps({"ok": True, "removed": removed}),
                             media_type="application/json")
         raw = await request.body()
-        form = request.headers.get("content-type", "").startswith(
-            "application/x-www-form-urlencoded")
+        try:
+            body = json.loads(raw or b"null")
+        except ValueError:
+            body = None
+        form = not isinstance(body, dict) and request.headers.get(
+            "content-type", "").startswith("application/x-www-form-urlencoded")
         if form:
             body = dict(urllib.parse.parse_qsl(raw.decode("utf-8", "replace")))
-        else:
-            try:
-                body = json.loads(raw or b"null")
-            except ValueError:
-                body = None
+        tok = request.query_params.get("token")
         try:
             if not isinstance(body, dict):
                 raise ValueError('body: expected JSON {"name": ..., "params": ...}')
@@ -945,14 +948,16 @@ async def handler(request: Request) -> Response:
                                           body.get("params"))
         except ValueError as e:
             if form:
-                return await _costs_error_page(
-                    dict(urllib.parse.parse_qsl(str(body.get("params") or ""))), e)
+                echo = dict(urllib.parse.parse_qsl(str(body.get("params") or "")))
+                if tok:
+                    echo["token"] = tok
+                return await _costs_error_page(echo, e)
             return Response(json.dumps({"error": str(e)}), status_code=400,
                             media_type="application/json")
         if form:
             return Response(status_code=303, headers={
-                "location": "/_costs?html=1" + (f"&{row['params']}" if row["params"]
-                                                else "")})
+                "location": views_mod._costs_page_href(row["params"],
+                                                       {"token": tok})})
         return Response(json.dumps({"ok": True, "preset": row}),
                         media_type="application/json")
 
