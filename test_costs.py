@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """/_costs ledger: live rows, line vocabulary, resumable backfill, grouping, range, 400s."""
+import asyncio
 import html as html_mod
 import itertools
+import re
+import threading
 import json
 import os
 import sys
@@ -22,6 +25,7 @@ from proxylab import costs as costs_mod                   # noqa: E402
 from proxylab import meta as meta_mod                     # noqa: E402
 from proxylab import receipts as receipts_mod             # noqa: E402
 from proxylab import store as store_mod                   # noqa: E402
+from proxylab import views as views_mod                   # noqa: E402
 from proxylab import writer as writer_mod                 # noqa: E402
 from starlette.testclient import TestClient               # noqa: E402
 
@@ -473,8 +477,10 @@ ck("bad regex on the page -> 400 HTML with the error text, params echoed escaped
     "match: unterminated character set" in r.text,
     'value="[&lt;script&gt;"' in r.text, "<script>" in r.text),
    (400, "text/html", True, True, False))
-ck("extreme since on the page -> 400 HTML", c500.get(
-    "/_costs", params={"html": "1", "until": "99999999999999999999"}).status_code, 400)
+r = c500.get("/_costs", params={"html": "1", "until": "99999999999999999999"})
+ck("extreme until on the page -> 400 HTML",
+   (r.status_code, r.headers["content-type"].split(";")[0],
+    "1970-01-01 .. 2100-01-01" in r.text), (400, "text/html", True))
 ck("no backfill banner once done", 'class="banner warn"' in page, False)
 con = store_mod.db()
 with store_mod.LOCK:
@@ -597,6 +603,126 @@ for t in started:
 ck("...which resumed the backfill: the new pre-cutoff dir counted, state done",
    (summed(rows("agent=?", ("life",)))["est_usd"], costs_mod.backfill_status()["state"]),
    (0.75, "done"))
+
+print("[10] reads never wait on the store lock")
+want = costs_mod.query({**W, "group": "@line"})
+got = {}
+
+
+def read_both():
+    got["q"] = costs_mod.query({**W, "group": "@line"})
+    got["p"] = costs_mod.presets()
+
+
+store_mod.LOCK.acquire()
+try:
+    reader = threading.Thread(target=read_both, daemon=True)
+    reader.start()
+    reader.join(timeout=5)
+    stalled = reader.is_alive()
+finally:
+    store_mod.LOCK.release()
+reader.join()
+ck("query() and presets() finish while another thread holds store.LOCK",
+   (stalled, got.get("q", {}).get("totals"), got.get("p")),
+   (False, want["totals"], want["presets"]))
+
+print("[11] page: render off the event loop, 300-row cap")
+for i in range(305):
+    put(f"cap-{i:03d}", 1.0 + i * 0.01, f"cap-s{i}")
+loops = []
+real_render = views_mod._render_costs_html
+
+
+def spy_render(*a, **kw):
+    try:
+        asyncio.get_running_loop()
+        loops.append("event loop")
+    except RuntimeError:
+        loops.append("worker thread")
+    return real_render(*a, **kw)
+
+
+views_mod._render_costs_html = spy_render
+try:
+    page = c.get("/_costs", params={**HW, "match": "^cap-", "group": "@agent"}).text
+    bad = c.get("/_costs", params={"html": "1", "group": "("})
+finally:
+    views_mod._render_costs_html = real_render
+ck("success and error pages both render in a worker thread",
+   (loops, bad.status_code), (["worker thread", "worker thread"], 400))
+ck("groups table caps at 300 rows", page.count("<details>"), 300)
+ck("one fold line with the count and the summed $ of the rest",
+   (page.count("more groups"), '<p class="dim">5 more groups, $5.10</p>' in page), (1, True))
+ck("the totals strip still covers every group", "est <b>$768.60</b>" in page, True)
+ck("the fold line is absent under the cap",
+   "more groups" in c.get("/_costs", params={**HW, "group": "@line"}).text, False)
+
+print("[12] chart on the real time axis")
+
+
+def local(y, mo, d, h=0):
+    return int(time.mktime((y, mo, d, h, 0, 0, 0, 0, -1)))
+
+
+put("gap-a", 2.0, "gap-1", at=local(2020, 9, 10, 12))
+put("gap-a", 3.0, "gap-2", at=local(2020, 9, 12, 12))
+res = costs_mod.query({"match": "^gap-", "since": "2020-09-10", "until": "2020-09-13"})
+chart = views_mod._costs_chart(res["series"], res["range"])
+slot = (views_mod._TL_W - 2 * views_mod._TL_PAD) / 3
+xs = sorted({float(x) for x in re.findall(r'<rect x="([\d.]+)"', chart)})
+ck("bars sit at their day's slot: day 1 and day 3 of 3, the empty day 2 has none",
+   xs, [round(views_mod._TL_PAD + k * slot + slot * 0.1, 1) for k in (0, 2)])
+ck("the empty day still gets its axis label",
+   [d in chart for d in ("2020-09-10", "2020-09-11", "2020-09-12")], [True, True, True])
+ck("no fallback note at the asked bucket", "chart drawn by" in chart, False)
+res = costs_mod.query({"match": "^gap-", "since": "2020-09-01", "until": "2020-09-30",
+                       "bucket": "hour"})
+chart = views_mod._costs_chart(res["series"], res["range"])
+ck("hour buckets over 29 days fall back to day and say so",
+   ("chart drawn by day" in chart, len(re.findall(r'class="xl"', chart)) <= 12,
+    len(re.findall(r'<rect ', chart))), (True, True, 2))
+
+print("[13] preset POST tries JSON first")
+r = c.post("/_costs/presets", content=json.dumps({"name": "curl d", "params": "group=@line"}),
+           headers={"content-type": "application/x-www-form-urlencoded"})
+ck("a JSON body sent as form-urlencoded (curl -d) saves",
+   (r.status_code, r.json()["preset"]["name"], r.json()["preset"]["params"]),
+   (200, "curl d", "group=%40line"))
+
+print("[14] token carried through the page")
+saved_tok = core_mod.ENDPOINT_TOKEN
+core_mod.ENDPOINT_TOKEN = "tok-costs"
+try:
+    r = c.get("/_costs", params={**HW, "group": "@line", "token": "tok-costs"})
+    page = r.text
+    hrefs = [html_mod.unescape(h) for h in re.findall(r'href="([^"]*)"', page)]
+    costs_hrefs = [h for h in hrefs if h.startswith("/_costs")]
+    ck("page served with the token", r.status_code, 200)
+    ck("the query form carries the token as a hidden input",
+       '<input type="hidden" name="token" value="tok-costs">' in page, True)
+    ck("every /_costs href carries the token",
+       (len(costs_hrefs) > 3, [h for h in costs_hrefs if "token=tok-costs" not in h]),
+       (True, []))
+    ck("the save form posts with the token, its params input without it",
+       ('action="/_costs/presets?token=tok-costs"' in page,
+        re.search(r'name="params" value="[^"]*token', page) is None), (True, True))
+    ck("every link on the page answers 200",
+       sorted({c.get(h).status_code for h in costs_hrefs}), [200])
+    r = c.post("/_costs/presets", params={"token": "tok-costs"},
+               data={"name": "tok form", "params": "group=@model"}, follow_redirects=False)
+    ck("the form post redirects with the token",
+       (r.status_code, r.headers.get("location")),
+       (303, "/_costs?html=1&group=%40model&token=tok-costs"))
+    r = c.post("/_costs/presets", params={"token": "tok-costs"},
+               data={"name": "", "params": "group=@model"})
+    ck("a bad form post's 400 page keeps the token",
+       (r.status_code, '<input type="hidden" name="token" value="tok-costs">' in r.text),
+       (400, True))
+    ck("no stored preset holds the token",
+       [x["name"] for x in costs_mod.presets() if "token" in x["params"]], [])
+finally:
+    core_mod.ENDPOINT_TOKEN = saved_tok
 
 print(f"TOTALS: {PASS} pass, {FAIL} fail, {PASS + FAIL} tests")
 sys.exit(1 if FAIL else 0)
