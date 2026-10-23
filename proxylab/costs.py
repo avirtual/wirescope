@@ -32,7 +32,7 @@ sidecall, keepwarm, agent_type, and billing.endpoint + meta.stop_reason/status
 for the turn rule of receipts.anthropic/openai. A receipt written before the
 sidecall / keepwarm fields existed cannot tell a title side-call or a ping from
 a main-line call: it lands on line "main", and a title side-call that ended
-end_turn counts as a turn (319 of 12,268 turns in logs_main).
+end_turn counts as a turn.
 
 BASIS. est_usd is the STORED capture-time value of each bill (the same basis as
 the session totals and /_status), never repriced at read time.
@@ -49,6 +49,7 @@ import re
 import sqlite3
 import threading
 import time
+import urllib.parse
 
 from proxylab import billing as billing_mod
 from proxylab import core as core_mod
@@ -69,6 +70,11 @@ TOP_AGENTS = 10
 UNMATCHED = "(unmatched)"
 SKIP_DIRS = ("_canary",)
 BACKFILL_YIELD_S = 0.005
+PARAM_KEYS = ("since", "until", "match", "group", "split", "bucket")
+MAX_PRESET_NAME = 80
+MAX_PRESET_PARAMS = 4096
+WHEN_MIN = 0.0
+WHEN_MAX = datetime.datetime(2100, 1, 1, tzinfo=datetime.timezone.utc).timestamp()
 
 store_mod.register_schema(
     "CREATE TABLE IF NOT EXISTS cost_rollup ("
@@ -97,7 +103,10 @@ store_mod.register_schema(
     "dirs_done INTEGER NOT NULL DEFAULT 0, "
     "started_at REAL, finished_at REAL)",
     "CREATE TABLE IF NOT EXISTS cost_backfill_dirs ("
-    "owner TEXT NOT NULL, dir TEXT NOT NULL, PRIMARY KEY (owner, dir))")
+    "owner TEXT NOT NULL, dir TEXT NOT NULL, PRIMARY KEY (owner, dir))",
+    "CREATE TABLE IF NOT EXISTS cost_presets ("
+    "owner TEXT NOT NULL, name TEXT NOT NULL, params TEXT NOT NULL, "
+    "created REAL NOT NULL, PRIMARY KEY (owner, name))")
 
 _UPSERT = (
     "INSERT INTO cost_rollup(owner, " + ", ".join(KEYS + COUNTERS) + ") "
@@ -192,13 +201,14 @@ def live_row(*, agent, session_id, provider, bill, stop, role=None,
 
 def _receipt_is_turn(rec):
     meta = rec.get("meta") if isinstance(rec.get("meta"), dict) else {}
-    if (rec.get("provider") or "anthropic") == "anthropic":
-        return bool((rec.get("billing") or {}).get("endpoint") == "messages"
-                    and not rec.get("sidecall") and not rec.get("keepwarm")
-                    and rec.get("role") in ("parent", "unknown")
-                    and meta.get("stop_reason") not in (None, "tool_use"))
-    return bool(meta.get("status") == "completed" and meta.get("text")
-                and not rec.get("sidecall"))
+    endpoint = (rec.get("billing") or {}).get("endpoint")
+    if endpoint == "responses":
+        return bool(meta.get("status") == "completed" and meta.get("text")
+                    and not rec.get("sidecall"))
+    return bool(endpoint == "messages"
+                and not rec.get("sidecall") and not rec.get("keepwarm")
+                and rec.get("role") in ("parent", "unknown")
+                and meta.get("stop_reason") not in (None, "tool_use"))
 
 
 def backfill_status():
@@ -284,9 +294,10 @@ def _commit_dir(name, agg, stats):
             con.execute(
                 "UPDATE cost_backfill SET files_done=files_done+?, "
                 "files_counted=files_counted+?, files_skipped=files_skipped+?, "
-                "files_bad=files_bad+?, dirs_done=dirs_done+1 WHERE owner=?",
+                "files_bad=files_bad+?, dirs_done=dirs_done+1, "
+                "files_total=MAX(files_total, files_done+?) WHERE owner=?",
                 (stats["done"], stats["counted"], stats["skipped"], stats["bad"],
-                 store_mod.OWNER))
+                 stats["done"], store_mod.OWNER))
             con.commit()
         except sqlite3.IntegrityError:
             con.rollback()
@@ -373,14 +384,18 @@ def _parse_when(s, now, name):
         return None
     m = _REL.fullmatch(s)
     if m:
-        return now - float(m.group(1)) * _REL_S[m.group(2)]
-    if re.fullmatch(r"\d+(?:\.\d+)?", s):
-        return float(s)
-    try:
-        return datetime.datetime.fromisoformat(s).timestamp()
-    except ValueError:
-        raise ValueError(f"{name}: expected ISO date/datetime, epoch seconds "
-                         f"or a relative 7d / 24h / 2w, got {s!r}") from None
+        ts = now - float(m.group(1)) * _REL_S[m.group(2)]
+    elif re.fullmatch(r"\d+(?:\.\d+)?", s):
+        ts = float(s)
+    else:
+        try:
+            ts = datetime.datetime.fromisoformat(s).timestamp()
+        except (ValueError, OverflowError, OSError):
+            raise ValueError(f"{name}: expected ISO date/datetime, epoch seconds "
+                             f"or a relative 7d / 24h / 2w, got {s!r}") from None
+    if not WHEN_MIN <= ts <= WHEN_MAX:
+        raise ValueError(f"{name}: {s!r} is outside 1970-01-01 .. 2100-01-01")
+    return ts
 
 
 def _compile(pattern, name):
@@ -434,13 +449,65 @@ def _counter_dict(c):
     return d
 
 
+def _preset_params(params):
+    if params is None:
+        params = ""
+    if not isinstance(params, str):
+        raise ValueError("params: expected the query string, e.g. group=@line&split=model")
+    params = params.strip().lstrip("?")
+    if len(params) > MAX_PRESET_PARAMS:
+        raise ValueError(f"params: over {MAX_PRESET_PARAMS} chars")
+    kept = {k: v for k, v in urllib.parse.parse_qsl(params) if k in PARAM_KEYS and v}
+    _parse_params(kept, time.time())
+    return urllib.parse.urlencode([(k, kept[k]) for k in PARAM_KEYS if k in kept])
+
+
+def _preset_name(name):
+    if not isinstance(name, str) or not name.strip():
+        raise ValueError("name: required, a non-empty string")
+    name = name.strip()
+    if len(name) > MAX_PRESET_NAME:
+        raise ValueError(f"name: over {MAX_PRESET_NAME} chars")
+    return name
+
+
+def save_preset(name, params):
+    row = {"name": _preset_name(name), "params": _preset_params(params),
+           "created": time.time()}
+    con = store_mod.db()
+    with store_mod.LOCK:
+        con.execute("INSERT INTO cost_presets(owner, name, params, created) "
+                    "VALUES(?,?,?,?) ON CONFLICT(owner, name) DO UPDATE SET "
+                    "params=excluded.params, created=excluded.created",
+                    (store_mod.OWNER, row["name"], row["params"], row["created"]))
+        con.commit()
+    return row
+
+
+def delete_preset(name):
+    name = _preset_name(name)
+    con = store_mod.db()
+    with store_mod.LOCK:
+        n = con.execute("DELETE FROM cost_presets WHERE owner=? AND name=?",
+                        (store_mod.OWNER, name)).rowcount
+        con.commit()
+    return n > 0
+
+
+def presets():
+    con = store_mod.db()
+    with store_mod.LOCK:
+        rs = con.execute("SELECT name, params, created FROM cost_presets "
+                         "WHERE owner=? ORDER BY name", (store_mod.OWNER,)).fetchall()
+    return [{"name": n, "params": p, "created": c} for n, p, c in rs]
+
+
 def _new_acc():
     return {"c": [0] * len(COUNTERS), "sessions": set(), "agents": {},
             "split": {}}
 
 
-def query(params, now=None):
-    now = time.time() if now is None else now
+def _parse_params(params, now):
     since = _parse_when(params.get("since"), now, "since")
     until = _parse_when(params.get("until"), now, "until")
     until = now if until is None else until
@@ -457,6 +524,14 @@ def query(params, now=None):
     bucket = params.get("bucket") or "day"
     if bucket not in BUCKETS:
         raise ValueError("bucket: one of " + ", ".join(BUCKETS))
+    return (since, until, match, match_rx, group, dim, columns, group_rx, extract,
+            split, bucket)
+
+
+def query(params, now=None):
+    now = time.time() if now is None else now
+    (since, until, match, match_rx, group, dim, columns, group_rx, extract,
+     split, bucket) = _parse_params(params, now)
     lo, hi = int(since // 3600), int(math.ceil(until / 3600))
     con = store_mod.db()
     with store_mod.LOCK:
@@ -574,5 +649,6 @@ def query(params, now=None):
                      "last_hour": None if cov[1] is None else cov[1] * 3600,
                      "first_local": None if cov[0] is None else _iso(cov[0] * 3600),
                      "last_local": None if cov[1] is None else _iso(cov[1] * 3600)},
+        "presets": presets(),
     }
 
