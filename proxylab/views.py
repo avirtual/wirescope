@@ -2219,6 +2219,9 @@ _COSTS_PALETTE = ("#5b8def", "#e0794b", "#46c08a", "#d4b14a", "#b97fe0",
                   "#e06c75", "#56b6c2", "#c8a0e0")
 _COSTS_OTHER = "#4b525e"
 _COSTS_SPLIT_TOP = 6
+_COSTS_TABLE_MAX = 300
+_COSTS_CHART_MAX = 400
+_COSTS_COARSER = {"hour": "day", "day": "week"}
 _COSTS_EXAMPLES = (
     ("strip a trailing 8-hex suffix", r"^(.*?)(?:-[0-9a-f]{8})?$"),
     ("first dash-separated token", r"^([^-]+)"),
@@ -2241,8 +2244,18 @@ def _costs_qs(params, **override):
                                    if merged.get(k)])
 
 
-def _costs_page_href(qs):
-    return "/_costs?html=1" + (f"&{qs}" if qs else "")
+def _costs_tok(params):
+    tok = params.get("token")
+    return urllib.parse.urlencode({"token": tok}) if tok else ""
+
+
+def _costs_href(path, *parts):
+    qs = "&".join(p for p in parts if p)
+    return path + ("?" + qs if qs else "")
+
+
+def _costs_page_href(qs, params):
+    return _costs_href("/_costs", "html=1", qs, _costs_tok(params))
 
 
 def _costs_key_cell(v):
@@ -2252,16 +2265,37 @@ def _costs_key_cell(v):
     return e(v) if v else '<span class="dim">(none)</span>'
 
 
-def _costs_chart(series):
+def _costs_axis(rng, bucket):
+    coarser = _COSTS_COARSER.get(bucket)
+    starts = []
+    b = costs_mod._bucket_start(rng["hour_from"], bucket)
+    while b < rng["hour_to"]:
+        if coarser and len(starts) == _COSTS_CHART_MAX:
+            return _costs_axis(rng, coarser)
+        starts.append(b)
+        b = costs_mod._bucket_next(b, bucket)
+    return bucket, starts
+
+
+def _costs_chart(series, rng):
     e = html.escape
-    points = (series or {}).get("points") or []
-    labels = (series or {}).get("groups") or []
-    if not points:
+    series = series or {}
+    labels = series.get("groups") or []
+    asked = series.get("bucket") or "day"
+    bucket, starts = _costs_axis(rng, asked)
+    vals = {}
+    for pt in series.get("points") or ():
+        b = pt["start"] if bucket == asked else costs_mod._bucket_start(pt["start"], bucket)
+        acc = vals.setdefault(b, [0.0] * len(pt["est_usd"]))
+        for j, v in enumerate(pt["est_usd"]):
+            acc[j] += v
+    if not vals:
         return '<p class="dim">no cost recorded in this range</p>'
     colors = [_COSTS_PALETTE[i % len(_COSTS_PALETTE)] for i in range(len(labels) - 1)]
     colors.append(_COSTS_OTHER)
-    n = len(points)
-    ymax = max(sum(p["est_usd"]) for p in points) * 1.08 or 1
+    n = len(starts)
+    fmt = "%Y-%m-%dT%H:%M" if bucket == "hour" else "%Y-%m-%d"
+    ymax = max(sum(v) for v in vals.values()) * 1.08 or 1
     inner = _TL_W - 2 * _TL_PAD
     slot = inner / n
     g = []
@@ -2272,26 +2306,29 @@ def _costs_chart(series):
                  f'<text x="{_TL_PAD - 6}" y="{y + 3:.1f}" class="yl">'
                  f'{e(_costs_usd(ymax * (1 - i / 4)))}</text>')
     every = max(1, math.ceil(n / 12))
-    for i, pt in enumerate(points):
+    for i, b in enumerate(starts):
         x = _TL_PAD + i * slot + slot * 0.1
         w = max(slot * 0.8, 0.5)
+        lbl = costs_mod._iso(b, fmt)
         cum = 0.0
-        for j, v in enumerate(pt["est_usd"]):
+        for j, v in enumerate(vals.get(b, ())):
             if v <= 0:
                 continue
             y0, y1 = _tl_y(cum, ymax), _tl_y(cum + v, ymax)
             cum += v
             g.append(f'<rect x="{x:.1f}" y="{y1:.1f}" width="{w:.1f}" '
                      f'height="{max(y0 - y1, 0.5):.1f}" fill="{colors[j]}">'
-                     f'<title>{e(labels[j])} · {e(pt["label"] or "")} · '
+                     f'<title>{e(labels[j])} · {e(lbl)} · '
                      f'{e(_costs_usd(v))}</title></rect>')
         if i % every == 0:
             g.append(f'<text x="{x + w / 2:.1f}" y="{_TL_H - _TL_PAD + 16}" '
-                     f'class="xl">{e(pt["label"] or "")}</text>')
+                     f'class="xl">{e(lbl)}</text>')
     legend = "".join(f'<span><i style="background:{c}"></i>{e(lbl)}</span>'
                      for lbl, c in zip(labels, colors))
+    note = (f'<p class="dim">chart drawn by {e(bucket)}: the range holds over '
+            f'{_COSTS_CHART_MAX} {e(asked)} buckets</p>' if bucket != asked else "")
     return (f'<div class="chart"><svg viewBox="0 0 {_TL_W} {_TL_H}">{"".join(g)}'
-            f'</svg><p class="legend">{legend}</p></div>')
+            f'</svg><p class="legend">{legend}</p>{note}</div>')
 
 
 def _costs_form(params):
@@ -2304,8 +2341,10 @@ def _costs_form(params):
         opts = "".join(f'<option value="{e(o)}"{" selected" if o == cur else ""}>'
                        f'{e(o or "—")}</option>' for o in options)
         return f'<label>{k} <select name="{k}">{opts}</select></label>'
+    tok = params.get("token")
     return ('<form class="costs" method="get" action="/_costs">'
             '<input type="hidden" name="html" value="1">'
+            + (f'<input type="hidden" name="token" value="{e(tok)}">' if tok else "") +
             f'<p>{text("since", ph="30d")}{text("until", ph="now")}'
             f'{select("split", ("",) + costs_mod.SPLITS)}'
             f'{select("bucket", costs_mod.BUCKETS)}</p>'
@@ -2317,7 +2356,7 @@ def _costs_form(params):
 def _costs_examples(params):
     e = html.escape
     links = "".join(
-        f'<a class="chip" href="{e(_costs_page_href(_costs_qs(params, group=pat)))}"'
+        f'<a class="chip" href="{e(_costs_page_href(_costs_qs(params, group=pat), params))}"'
         f' title="group={e(pat)}">{e(lbl)}</a>' for lbl, pat in _COSTS_EXAMPLES)
     return f'<p class="kv filters"><span class="dim">group examples</span>{links}</p>'
 
@@ -2325,11 +2364,12 @@ def _costs_examples(params):
 def _costs_presets(params, presets):
     e = html.escape
     links = "".join(
-        f'<a class="chip" href="{e(_costs_page_href(pr["params"]))}" '
+        f'<a class="chip" href="{e(_costs_page_href(pr["params"], params))}" '
         f'title="{e(pr["params"])}">{e(pr["name"])}</a>' for pr in presets or ())
     if not links:
         links = '<span class="dim">none saved</span>'
-    save = ('<form class="costs" method="post" action="/_costs/presets">'
+    save = ('<form class="costs" method="post" '
+            f'action="{e(_costs_href("/_costs/presets", _costs_tok(params)))}">'
             f'<input type="hidden" name="params" value="{e(_costs_qs(params))}">'
             f'<input type="text" name="name" maxlength="{costs_mod.MAX_PRESET_NAME}" '
             'placeholder="preset name"> <button type="submit">save current as preset'
@@ -2370,7 +2410,7 @@ def _costs_table(res):
                       for v in split_cols)
             + (f'<th class="n">{e(res["split"])}=other</th>' if other else ""))
     rows = []
-    for g in groups:
+    for g in groups[:_COSTS_TABLE_MAX]:
         key = g["key"]
         first = (f'<details><summary>{_costs_key_cell(key.get(cols[0]))}</summary>'
                  f'{_costs_agents(g.get("top_agents"))}</details>')
@@ -2390,8 +2430,11 @@ def _costs_table(res):
         rows.append("<tr>" + "".join(cells) + "</tr>")
     if not rows:
         return '<p class="dim">no rows in this range</p>'
+    rest = groups[_COSTS_TABLE_MAX:]
+    more = (f'<p class="dim">{len(rest)} more groups, '
+            f'{e(_costs_usd(sum(g["est_usd"] for g in rest)))}</p>' if rest else "")
     return (f'<table class="costs"><thead><tr>{head}</tr></thead>'
-            f'<tbody>{"".join(rows)}</tbody></table>')
+            f'<tbody>{"".join(rows)}</tbody></table>{more}')
 
 
 def _render_costs_html(params, res, presets=(), error=None):
@@ -2400,7 +2443,7 @@ def _render_costs_html(params, res, presets=(), error=None):
     qs = _costs_qs(params)
     head = ('<h1>wirescope <small>· cost history · '
             '<a href="/_admin">sessions</a> · '
-            f'<a href="{e("/_costs" + ("?" + qs if qs else ""))}">json</a></small></h1>')
+            f'<a href="{e(_costs_href("/_costs", qs, _costs_tok(params)))}">json</a></small></h1>')
     parts = [head]
     if error is not None:
         parts.append(f'<p class="banner bad">400 · {e(error)}</p>')
@@ -2430,7 +2473,7 @@ def _render_costs_html(params, res, presets=(), error=None):
             f'<span>out <b>{e(_fmt_tok(t["output_tokens"]))}</b></span>'
             f'<span>cache r/w <b>{e(_fmt_tok(t["cache_read_tokens"]))}/'
             f'{e(_fmt_tok(t["cache_write_tokens"]))}</b></span></p>')
-        parts.append(_costs_chart(res.get("series")))
+        parts.append(_costs_chart(res.get("series"), rg))
         parts.append(_costs_table(res))
         parts.append(
             f'<p class="dim">basis: {e(res["basis"])} · data from '
