@@ -18,6 +18,7 @@ from proxylab import billing as billing_mod
 from proxylab import canary as canary_mod
 from proxylab import codex as codex_mod
 from proxylab import core as core_mod
+from proxylab import costs as costs_mod
 from proxylab import fold as fold_mod
 from proxylab import hints as hints_mod
 from proxylab import hints_native as hints_native_mod
@@ -891,6 +892,15 @@ async def handler(request: Request) -> Response:
                       f"({res['sessions_pruned']} sessions)", flush=True)
             return Response(json.dumps(res, indent=2),
                             media_type="application/json")
+
+    if request.method == "GET" and request.url.path.rstrip("/") == "/_costs":
+        try:
+            res = await run_in_threadpool(costs_mod.query,
+                                          dict(request.query_params))
+        except ValueError as e:
+            return Response(json.dumps({"error": str(e)}), status_code=400,
+                            media_type="application/json")
+        return Response(json.dumps(res, indent=2), media_type="application/json")
 
     # ---- timeline page: per-request cost evolution, for humans -----------------
     # GET /_timeline?session=<id> — read-only HTML render of the cost-over-time
@@ -2123,6 +2133,7 @@ async def _lifespan(app):
     # is a cache warm, and the scan is correct without it either way.
     threading.Thread(target=prune_mod.warm_stats_memo,
                      name="prune-memo-warm", daemon=True).start()
+    costs_mod.start_backfill()
     yield
 
 
