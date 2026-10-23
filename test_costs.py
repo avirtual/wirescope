@@ -687,8 +687,9 @@ print("[13] preset POST tries JSON first")
 r = c.post("/_costs/presets", content=json.dumps({"name": "curl d", "params": "group=@line"}),
            headers={"content-type": "application/x-www-form-urlencoded"})
 ck("a JSON body sent as form-urlencoded (curl -d) saves",
-   (r.status_code, r.json()["preset"]["name"], r.json()["preset"]["params"]),
-   (200, "curl d", "group=%40line"))
+   (r.status_code, r.headers["content-type"].split(";")[0],
+    [x["params"] for x in costs_mod.presets() if x["name"] == "curl d"]),
+   (200, "application/json", ["group=%40line"]))
 
 print("[14] token carried through the page")
 saved_tok = core_mod.ENDPOINT_TOKEN
