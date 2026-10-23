@@ -232,6 +232,39 @@ Example — spawn a stock `general-purpose` subagent but strip the project CLAUD
 
 **Full grammar, safety model, and the omit-target registry: [`WIRESCOPE.md`](./WIRESCOPE.md).**
 
+## Cost history by agent-name pattern (`GET /_costs`)
+
+Aggregated, historic cost per category of agent, over any date range. Read-only, spends nothing, never scans the capture dir: it reads a durable hourly rollup (`cost_rollup` in the store) that every finalized response feeds as it is billed.
+**It survives `/_prune`**: tier=full deletes receipts and `_session.json`, not the rollup.
+
+Params (all optional):
+
+- `since`, `until` — ISO date/datetime, epoch seconds, or relative `24h` / `7d` / `2w` (back from now). Default: the last 30 days. Hour granularity: a range keeps every hour it touches.
+- `match` — regex; only agents where `re.search` finds it are counted at all (totals included).
+- `group` — regex applied with `re.search` to the agent name. Named groups become key columns; unnamed groups become `g1..gN`; no groups → the whole match (`g0`). A group that didn't participate is `null`; an agent the regex doesn't match lands in the single group `(unmatched)`. Absent → one group per agent name. Or one built-in dimension: `@agent`, `@line`, `@model`, `@provider`, `@agent_type`.
+- `split` — `line` | `model` | `provider` | `agent_type`: each group row carries `split: {value: est_usd}`, summing to the row's `est_usd`.
+- `bucket` — `day` (default) | `week` | `hour` for `series`, in the proxy's local time.
+
+A bad regex, a pattern over 500 chars, or an unparseable value → `400 {"error": ...}` (the `re.error` text for regexes).
+
+The proxy knows no app's naming scheme: the category is your pattern. A clodex deployment, for example, splits team and seat role with
+
+    group=^clodex-(?P<team>[^.]+?)(?:\.t\d+\.(?P<role>[a-z]+).*|-[0-9a-f]{8})?$
+
+and "strip a trailing 8-hex instance suffix" is `^(.*?)(?:-[0-9a-f]{8})?$`.
+
+Response (`costs_version: 1`):
+
+- `basis: "stored capture-time est_usd"` — each request's dollars as priced when it was billed (the `/_status` basis), never repriced.
+- `totals` — `est_usd`, `requests`, `billed_requests`, `turns`, `sessions`, `agents`, `input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_write_tokens`, `unpriced_requests` (nonzero → `est_usd` is a floor).
+- `groups[]`, by `est_usd` descending — `key` (one entry per column in `group.columns`), `label`, the same counters, `pct`, `usd_per_session`, `top_agents` (up to 10 `{agent, est_usd, sessions}`), and `split` when asked.
+- `series` — `groups` (the top 8 labels + `other`) and `points[]` of `{start, label, est_usd: [...]}`, values aligned with `series.groups`.
+- `range`, `coverage` (first/last hour with any data), `backfill`.
+
+Line vocabulary: `main` (the conversation), `subagent`, `sidecall:<kind>` (title, probe, classifier, a muse observer, …), `keepwarm` (the proxy's own pings). `turns` and the token sums follow `/_status`.
+
+**Backfill.** The first boot with this ledger persists a cutoff and backfills, on a background thread, every pre-existing `*.response.json` older than it (hour = the receipt's mtime). Each session dir commits atomically with its done marker, so a restart resumes and nothing counts twice; receipts at or after the cutoff are the live feed's. Until `backfill.state` is `done` the numbers are partial (`files_done` / `files_total`); `files_bad` counts unreadable receipts. Receipts older than the `sidecall` / `keepwarm` fields count such calls as `main`, and an old title side-call as a turn.
+
 ## Caveats (read before you ship)
 
 - **Localhost, unauthenticated, lab-grade.**
