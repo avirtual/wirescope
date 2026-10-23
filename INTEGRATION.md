@@ -265,6 +265,15 @@ Line vocabulary: `main` (the conversation), `subagent`, `sidecall:<kind>` (title
 
 **Backfill.** The first boot with this ledger persists a cutoff and backfills, on a background thread, every pre-existing `*.response.json` older than it (hour = the receipt's mtime). Each session dir commits atomically with its done marker, so a restart resumes and nothing counts twice; receipts at or after the cutoff are the live feed's. Until `backfill.state` is `done` the numbers are partial (`files_done` / `files_total`); `files_bad` counts unreadable receipts. Receipts older than the `sidecall` / `keepwarm` fields count such calls as `main`, and an old title side-call as a turn.
 
+**Page.** `GET /_costs?html=1` (same params) renders the result for humans: a prefilled form with generic example patterns, the totals, a stacked bar chart of `series`, and the groups table ($, %, sessions, requests, $/session, the top 6 `split` values + other). Each row expands to its top agents, each linking to `/_admin?agent=<name>`. A bad param renders the page at 400 with the message. While `backfill.state` is not `done`, a banner shows `dirs_done` / `dirs_total`. `/_admin` links here from its header.
+
+**Presets** (stored per proxy instance, like the ledger):
+
+- `POST /_costs/presets` with JSON `{"name": "...", "params": "group=@line&split=model"}` saves or overwrites a named view. `name` is 1–80 chars. `params` is a `/_costs` query string. Only `since`, `until`, `match`, `group`, `split` and `bucket` are kept, and they are validated as `GET /_costs` would validate them. → `{"ok": true, "preset": {name, params, created}}`. The page's "save current as preset" form posts the same fields form-encoded and is redirected (303) to the saved view.
+- `DELETE /_costs/presets?name=...` → `{"ok": true, "removed": true|false}`.
+- Bad input (missing or over-long name, non-string params, a bad pattern, a body that is not a JSON object) → `400 {"error": ...}`.
+- `GET /_costs` lists them as `presets: [{name, params, created}]`, by name. The page shows them as links.
+
 ## Caveats (read before you ship)
 
 - **Localhost, unauthenticated, lab-grade.**

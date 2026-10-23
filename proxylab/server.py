@@ -5,6 +5,7 @@ import os
 import re
 import threading
 import time
+import urllib.parse
 
 from starlette.applications import Starlette
 from starlette.concurrency import run_in_threadpool
@@ -645,6 +646,13 @@ def _session_filters(q):
             "hide_ended": q.get("ended") in ("0", "no", "false")}
 
 
+async def _costs_error_page(params, err):
+    return Response(views_mod._render_costs_html(
+                        params, None, error=str(err),
+                        presets=await run_in_threadpool(costs_mod.presets)),
+                    status_code=400, media_type="text/html; charset=utf-8")
+
+
 async def handler(request: Request) -> Response:
     # ---- HEAD preflight (CLI >= Bun-1.4 builds, 2026-07-20) -------------------
     # Newer claude CLIs HEAD the ANTHROPIC_BASE_URL once at startup as a
@@ -894,13 +902,59 @@ async def handler(request: Request) -> Response:
                             media_type="application/json")
 
     if request.method == "GET" and request.url.path.rstrip("/") == "/_costs":
+        params = dict(request.query_params)
+        page = params.get("html") in ("1", "yes", "true")
         try:
-            res = await run_in_threadpool(costs_mod.query,
-                                          dict(request.query_params))
+            res = await run_in_threadpool(costs_mod.query, params)
         except ValueError as e:
+            if page:
+                return await _costs_error_page(params, e)
             return Response(json.dumps({"error": str(e)}), status_code=400,
                             media_type="application/json")
+        if page:
+            return Response(views_mod._render_costs_html(params, res,
+                                                         presets=res["presets"]),
+                            media_type="text/html; charset=utf-8")
         return Response(json.dumps(res, indent=2), media_type="application/json")
+
+    if (request.url.path.rstrip("/") == "/_costs/presets"
+            and request.method in ("POST", "DELETE")):
+        if request.method == "DELETE":
+            try:
+                removed = await run_in_threadpool(costs_mod.delete_preset,
+                                                  request.query_params.get("name"))
+            except ValueError as e:
+                return Response(json.dumps({"error": str(e)}), status_code=400,
+                                media_type="application/json")
+            return Response(json.dumps({"ok": True, "removed": removed}),
+                            media_type="application/json")
+        raw = await request.body()
+        form = request.headers.get("content-type", "").startswith(
+            "application/x-www-form-urlencoded")
+        if form:
+            body = dict(urllib.parse.parse_qsl(raw.decode("utf-8", "replace")))
+        else:
+            try:
+                body = json.loads(raw or b"null")
+            except ValueError:
+                body = None
+        try:
+            if not isinstance(body, dict):
+                raise ValueError('body: expected JSON {"name": ..., "params": ...}')
+            row = await run_in_threadpool(costs_mod.save_preset, body.get("name"),
+                                          body.get("params"))
+        except ValueError as e:
+            if form:
+                return await _costs_error_page(
+                    dict(urllib.parse.parse_qsl(str(body.get("params") or ""))), e)
+            return Response(json.dumps({"error": str(e)}), status_code=400,
+                            media_type="application/json")
+        if form:
+            return Response(status_code=303, headers={
+                "location": "/_costs?html=1" + (f"&{row['params']}" if row["params"]
+                                                else "")})
+        return Response(json.dumps({"ok": True, "preset": row}),
+                        media_type="application/json")
 
     # ---- timeline page: per-request cost evolution, for humans -----------------
     # GET /_timeline?session=<id> — read-only HTML render of the cost-over-time
