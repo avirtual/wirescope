@@ -542,6 +542,19 @@ with store_mod.LOCK:
 ck("presets are scoped by owner",
    "foreign" in [x["name"] for x in c.get("/_costs").json()["presets"]], False)
 
+saved_tok = core_mod.ENDPOINT_TOKEN
+core_mod.ENDPOINT_TOKEN = "tok-costs"
+try:
+    ck("preset routes and the page sit behind the endpoint token gate",
+       (c.post("/_costs/presets", json={"name": "x", "params": ""}).status_code,
+        c.delete("/_costs/presets", params={"name": "x"}).status_code,
+        c.get("/_costs", params={"html": "1"}).status_code,
+        c.post("/_costs/presets", params={"token": "tok-costs"},
+               json={"name": "gated", "params": ""}).status_code),
+       (401, 401, 401, 200))
+finally:
+    core_mod.ENDPOINT_TOKEN = saved_tok
+
 print("[9] backfill progress and lifespan")
 
 
