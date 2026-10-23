@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """/_costs ledger: live rows, line vocabulary, resumable backfill, grouping, range, 400s."""
+import html as html_mod
 import itertools
 import json
 import os
 import sys
 import tempfile
 import time
+import urllib.parse
 from pathlib import Path
 
 os.environ["LOG_DIR"] = tempfile.mkdtemp(prefix="costs-logs-")
@@ -196,8 +198,8 @@ OLD = cutoff - 2 * 86400
 LOG = core_mod.LOG_DIR
 
 
-def bill(usd, model="claude-opus-5-5"):
-    return {"endpoint": "messages", "billable": True, "model": model,
+def bill(usd, model="claude-opus-5-5", endpoint="messages"):
+    return {"endpoint": endpoint, "billable": True, "model": model,
             "tokens": {"input_tokens": 10, "output_tokens": 20,
                        "cache_read_input_tokens": 300, "cache_write_5m_tokens": None,
                        "cache_write_1h_tokens": None, "cache_write_flat_tokens": 40},
@@ -229,7 +231,7 @@ fixture("bf-s2", "001", {"role": "general-purpose", "session_id": "bf-s2",
                          "billing": bill(1.0)})
 meta_mod._upsert_session_meta("bf-s2", agent="bf-fallback")
 fixture("bf-s3", "001", {"agent": "bf-codex", "provider": "openai", "session_id": "bf-s3",
-                         "endpoint": "responses", "billing": bill(2.0, "gpt-5"),
+                         "endpoint": "responses", "billing": bill(2.0, "gpt-5", "responses"),
                          "meta": {"status": "completed", "text": "ok"}})
 fixture("bf-s3", "002", {"agent": "bf-codex", "provider": "openai", "endpoint": "models",
                          "stub": True, "body": {}})
@@ -289,6 +291,13 @@ again = costs_mod.backfill(sleep_fn=lambda s: None)
 ck("simulated restart: done-set persisted, nothing added",
    (summed(rows("agent LIKE 'bf-%'")), again["dirs_done"]), (summed(bf), done["dirs_done"]))
 ck("cutoff persisted once, never moved", again["cutoff"], cutoff)
+ck("turn rule follows billing.endpoint: a responses bill without provider is a codex turn",
+   costs_mod._receipt_is_turn({"billing": {"endpoint": "responses"},
+                               "meta": {"status": "completed", "text": "done"}}), True)
+ck("turn rule follows billing.endpoint: a messages bill under provider openai is anthropic's",
+   costs_mod._receipt_is_turn({"provider": "openai", "role": "parent",
+                               "billing": {"endpoint": "messages"},
+                               "meta": {"stop_reason": "end_turn"}}), True)
 ck("turn rule: anthropic refusal ends a turn",
    costs_mod._receipt_is_turn({"role": "parent", "billing": {"endpoint": "messages"},
                                "meta": {"stop_reason": "refusal"}}), True)
@@ -412,6 +421,169 @@ body = r.json()
 ck("JSON 200 with costs_version 1, basis and backfill state",
    (r.status_code, body["costs_version"], body["basis"], body["backfill"]["state"]),
    (200, 1, "stored capture-time est_usd", "done"))
+
+c500 = TestClient(lp.app, raise_server_exceptions=False)
+for k, v in (("until", "99999999999999999999"), ("since", "99999999w"),
+             ("since", "9999-01-01"), ("until", "99999999999999999999999999")):
+    ck(f"extreme {k}={v} -> 400, not 500", c500.get("/_costs", params={k: v}).status_code, 400)
+try:
+    costs_mod._parse_when("99999w", T, "since")
+    ck("_parse_when: relative far past -> ValueError", "no error", "ValueError")
+except ValueError as e:
+    ck("_parse_when: relative far past -> ValueError naming the window",
+       "1970-01-01 .. 2100-01-01" in str(e), True)
+
+print("[7] html page")
+EVIL = "evil-<script>alert(1)</script>"
+put(EVIL, 16.0, "g-s7")
+HW = {**W, "html": "1"}
+r = c.get("/_costs", params={**HW, "group": CLODEX, "split": "line"})
+page = r.text
+res = costs_mod.query({**W, "group": CLODEX, "split": "line"})
+ck("html=1 -> 200 text/html", (r.status_code, r.headers["content-type"].split(";")[0]),
+   (200, "text/html"))
+ck("every series group label is on the page",
+   [lbl for lbl in res["series"]["groups"] if html_mod.escape(lbl) not in page], [])
+ck("named-group key cells render (team, role)",
+   ("<td>hand</td>" in page, "<summary>wirescope</summary>" in page), (True, True))
+ck("a non-participating group renders as a dash cell",
+   '<td><span class="dim">—</span></td>' in page, True)
+ck("hostile agent name is escaped, never raw",
+   ("evil-&lt;script&gt;alert(1)&lt;/script&gt;" in page, "<script>" in page), (True, False))
+ck("each agent links to /_admin?agent=<urlencoded name>",
+   (f'href="/_admin?agent={HAND1}"' in page,
+    'href="/_admin?agent=evil-%3Cscript%3Ealert%281%29%3C%2Fscript%3E"' in page),
+   (True, True))
+ck("rows are <details> listing top agents",
+   page.count("<details>"), len(res["groups"]))
+ck("split columns for the top split values",
+   ("line=main</th>" in page, "line=subagent</th>" in page), (True, True))
+ck("inline SVG stacked bars, one rect per nonzero series value",
+   page.count("<rect "), sum(1 for pt in res["series"]["points"] for v in pt["est_usd"] if v > 0))
+ck("form is prefilled from the query string",
+   f'name="group" value="{html_mod.escape(CLODEX)}"' in page, True)
+ck("generic example pattern links",
+   html_mod.escape(urllib.parse.quote_plus(r"^(.*?)(?:-[0-9a-f]{8})?$")) in page, True)
+tot = res["totals"]
+ck("totals strip carries the total est_usd and sessions",
+   (f"${tot['est_usd']:,.2f}" in page, f"sessions <b>{tot['sessions']}</b>" in page), (True, True))
+r = c.get("/_costs", params={"html": "1", "group": "(", "match": "[<script>"})
+ck("bad regex on the page -> 400 HTML with the error text, params echoed escaped",
+   (r.status_code, r.headers["content-type"].split(";")[0],
+    "match: unterminated character set" in r.text,
+    'value="[&lt;script&gt;"' in r.text, "<script>" in r.text),
+   (400, "text/html", True, True, False))
+ck("extreme since on the page -> 400 HTML", c500.get(
+    "/_costs", params={"html": "1", "since": "99999999999999999999"}).status_code, 400)
+ck("no backfill banner once done", 'class="banner warn"' in page, False)
+con = store_mod.db()
+with store_mod.LOCK:
+    con.execute("UPDATE cost_backfill SET state='running' WHERE owner=?", (store_mod.OWNER,))
+    con.commit()
+bst = costs_mod.backfill_status()
+page = c.get("/_costs", params=HW).text
+ck("backfill banner while not done, progress as dirs_done/dirs_total",
+   ('class="banner warn"' in page, f"{bst['dirs_done']}/{bst['dirs_total']} dirs" in page),
+   (True, True))
+costs_mod.backfill(sleep_fn=lambda s: None)
+ck("banner gone once the backfill is done again",
+   'class="banner warn"' in c.get("/_costs", params=HW).text, False)
+ck("/_admin header links to the costs page", 'href="/_costs?html=1"' in c.get("/_admin").text,
+   True)
+
+print("[8] presets")
+ck("no presets yet", c.get("/_costs").json()["presets"], [])
+r = c.post("/_costs/presets", json={"name": "by line",
+                                    "params": "?group=@line&split=model&html=1&token=sekrit"})
+ck("save -> 200, params normalised to the query keys (html/token dropped)",
+   (r.status_code, r.json()["preset"]["params"]), (200, "group=%40line&split=model"))
+ck("JSON lists the preset", [(x["name"], x["params"]) for x in c.get("/_costs").json()["presets"]],
+   [("by line", "group=%40line&split=model")])
+page = c.get("/_costs", params=HW).text
+ck("page lists the preset as a link",
+   '<a class="chip" href="/_costs?html=1&amp;group=%40line&amp;split=model" '
+   'title="group=%40line&amp;split=model">by line</a>' in page, True)
+ck("page has the save-current form carrying the current params",
+   ('action="/_costs/presets"' in page,
+    f'name="params" value="{html_mod.escape(urllib.parse.urlencode(W))}"' in page), (True, True))
+r = c.post("/_costs/presets", json={"name": "by line", "params": "group=@model"})
+ck("overwrite keeps one row with the new params",
+   [(x["name"], x["params"]) for x in c.get("/_costs").json()["presets"]],
+   [("by line", "group=%40model")])
+r = c.post("/_costs/presets", data={"name": "form one", "params": "group=@provider"},
+           follow_redirects=False)
+ck("the page's form post saves and redirects to the preset's page",
+   (r.status_code, r.headers.get("location")), (303, "/_costs?html=1&group=%40provider"))
+for label, kw in (
+        ("missing name", {"json": {"params": "group=@line"}}),
+        ("blank name", {"json": {"name": "  ", "params": ""}}),
+        ("name over 80 chars", {"json": {"name": "n" * 81, "params": ""}}),
+        ("params not a string", {"json": {"name": "x", "params": {"group": "@line"}}}),
+        ("params with a bad regex", {"json": {"name": "x", "params": "group=("}}),
+        ("body not JSON", {"content": b"{nope", "headers": {"content-type": "application/json"}}),
+        ("body a JSON list", {"json": ["x"]})):
+    ck(f"bad preset input ({label}) -> 400", c.post("/_costs/presets", **kw).status_code, 400)
+r = c.post("/_costs/presets", data={"name": "", "params": "group=@line"})
+ck("bad form post -> 400 HTML page", (r.status_code, "name: required" in r.text), (400, True))
+ck("80-char name accepted",
+   c.post("/_costs/presets", json={"name": "n" * 80, "params": ""}).status_code, 200)
+ck("DELETE without name -> 400", c.delete("/_costs/presets").status_code, 400)
+r = c.delete("/_costs/presets", params={"name": "by line"})
+ck("DELETE removes", (r.status_code, r.json()["removed"]), (200, True))
+ck("DELETE of a missing preset -> removed false",
+   c.delete("/_costs/presets", params={"name": "by line"}).json()["removed"], False)
+ck("after delete the list lacks it",
+   sorted(x["name"] for x in c.get("/_costs").json()["presets"]), ["form one", "n" * 80])
+con = store_mod.db()
+with store_mod.LOCK:
+    con.execute("INSERT INTO cost_presets(owner, name, params, created) VALUES(?,?,?,?)",
+                ("/elsewhere", "foreign", "group=@line", 0.0))
+    con.commit()
+ck("presets are scoped by owner",
+   "foreign" in [x["name"] for x in c.get("/_costs").json()["presets"]], False)
+
+print("[9] backfill progress and lifespan")
+
+
+def reopen_backfill():
+    con = store_mod.db()
+    with store_mod.LOCK:
+        con.execute("UPDATE cost_backfill SET state='running' WHERE owner=?",
+                    (store_mod.OWNER,))
+        con.commit()
+
+
+fixture("nit2-a", "001", {"agent": "nit2", "session_id": "nit2-a", "billing": bill(0.5)})
+fixture("nit2-b", "001", {"agent": "nit2", "session_id": "nit2-b", "billing": bill(0.5)})
+reopen_backfill()
+
+
+def land_in_pending(_s):
+    fixture("nit2-b", "002", {"agent": "nit2", "session_id": "nit2-b", "billing": bill(0.5)})
+
+
+st = costs_mod.backfill(sleep_fn=land_in_pending)
+ck("a receipt landing in a still-pending dir keeps files_done <= files_total",
+   (st["files_done"] <= st["files_total"], st["files_done"] == st["files_total"]), (True, True))
+ck("...and is counted", summed(rows("agent=?", ("nit2",)))["requests"], 3)
+fixture("life-a", "001", {"agent": "life", "session_id": "life-a", "billing": bill(0.75)})
+reopen_backfill()
+started = []
+real_start = costs_mod.start_backfill
+costs_mod.start_backfill = lambda: started.append(real_start()) or started[-1]
+try:
+    with TestClient(lp.app) as lc:
+        ck("lifespan app serves", lc.get("/_costs").status_code, 200)
+finally:
+    costs_mod.start_backfill = real_start
+ck("the lifespan started the backfill thread",
+   [t.name for t in started if t is not None], ["costs-backfill"])
+for t in started:
+    if t is not None:
+        t.join()
+ck("...which resumed the backfill: the new pre-cutoff dir counted, state done",
+   (summed(rows("agent=?", ("life",)))["est_usd"], costs_mod.backfill_status()["state"]),
+   (0.75, "done"))
 
 print(f"TOTALS: {PASS} pass, {FAIL} fail, {PASS + FAIL} tests")
 sys.exit(1 if FAIL else 0)
