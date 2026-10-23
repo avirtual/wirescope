@@ -41,6 +41,7 @@ OWNER. Rows, cutoff and done-set are scoped by store.OWNER (the resolved
 LOG_DIR), like every per-instance table: proxy ports share one store file, and
 each LOG_DIR has its own receipts, its own cutoff and its own history.
 """
+import contextlib
 import datetime
 import json
 import math
@@ -50,6 +51,7 @@ import sqlite3
 import threading
 import time
 import urllib.parse
+from pathlib import Path
 
 from proxylab import billing as billing_mod
 from proxylab import core as core_mod
@@ -211,18 +213,29 @@ def _receipt_is_turn(rec):
                 and meta.get("stop_reason") not in (None, "tool_use"))
 
 
-def backfill_status():
-    con = store_mod.db()
-    with store_mod.LOCK:
-        cur = con.execute("SELECT * FROM cost_backfill WHERE owner=?",
-                          (store_mod.OWNER,))
-        row = cur.fetchone()
-        names = [d[0] for d in cur.description]
+def _ro():
+    if store_mod._DB is None:
+        store_mod.db()
+    uri = Path(store_mod.DB_PATH).absolute().as_uri() + "?mode=ro"
+    return contextlib.closing(sqlite3.connect(uri, uri=True, timeout=5.0))
+
+
+def _backfill_status(con):
+    cur = con.execute("SELECT * FROM cost_backfill WHERE owner=?",
+                      (store_mod.OWNER,))
+    row = cur.fetchone()
+    names = [d[0] for d in cur.description]
     if row is None:
         return {"state": "absent"}
     out = dict(zip(names, row))
     out.pop("owner", None)
     return out
+
+
+def backfill_status():
+    con = store_mod.db()
+    with store_mod.LOCK:
+        return _backfill_status(con)
 
 
 def _session_agents():
@@ -494,12 +507,15 @@ def delete_preset(name):
     return n > 0
 
 
-def presets():
-    con = store_mod.db()
-    with store_mod.LOCK:
-        rs = con.execute("SELECT name, params, created FROM cost_presets "
-                         "WHERE owner=? ORDER BY name", (store_mod.OWNER,)).fetchall()
+def _presets(con):
+    rs = con.execute("SELECT name, params, created FROM cost_presets "
+                     "WHERE owner=? ORDER BY name", (store_mod.OWNER,)).fetchall()
     return [{"name": n, "params": p, "created": c} for n, p, c in rs]
+
+
+def presets():
+    with _ro() as con:
+        return _presets(con)
 
 
 def _new_acc():
@@ -533,14 +549,15 @@ def query(params, now=None):
     (since, until, match, match_rx, group, dim, columns, group_rx, extract,
      split, bucket) = _parse_params(params, now)
     lo, hi = int(since // 3600), int(math.ceil(until / 3600))
-    con = store_mod.db()
-    with store_mod.LOCK:
+    with _ro() as con:
         rows = con.execute(
             "SELECT " + ", ".join(KEYS + COUNTERS) + " FROM cost_rollup "
             "WHERE owner=? AND hour>=? AND hour<?",
             (store_mod.OWNER, lo, hi)).fetchall()
         cov = con.execute("SELECT MIN(hour), MAX(hour) FROM cost_rollup "
                           "WHERE owner=?", (store_mod.OWNER,)).fetchone()
+        bf = _backfill_status(con)
+        saved = _presets(con)
     dim_at = {d: KEYS.index(d) for d in DIMENSIONS}
     nk = len(KEYS)
     usd_at = nk + COUNTERS.index("est_usd")
@@ -624,7 +641,6 @@ def query(params, now=None):
         points.append({"start": b, "label": _iso(b, "%Y-%m-%dT%H:%M" if bucket == "hour"
                                                   else "%Y-%m-%d"),
                        "est_usd": est})
-    bf = backfill_status()
     return {
         "costs_version": 1,
         "basis": BASIS,
@@ -649,6 +665,6 @@ def query(params, now=None):
                      "last_hour": None if cov[1] is None else cov[1] * 3600,
                      "first_local": None if cov[0] is None else _iso(cov[0] * 3600),
                      "last_local": None if cov[1] is None else _iso(cov[1] * 3600)},
-        "presets": presets(),
+        "presets": saved,
     }
 
