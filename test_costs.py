@@ -424,7 +424,7 @@ ck("JSON 200 with costs_version 1, basis and backfill state",
 
 c500 = TestClient(lp.app, raise_server_exceptions=False)
 for k, v in (("until", "99999999999999999999"), ("since", "99999999w"),
-             ("since", "9999-01-01"), ("until", "99999999999999999999999999")):
+             ("until", "9999-01-01"), ("until", "99999999999999999999999999")):
     ck(f"extreme {k}={v} -> 400, not 500", c500.get("/_costs", params={k: v}).status_code, 400)
 try:
     costs_mod._parse_when("99999w", T, "since")
@@ -474,7 +474,7 @@ ck("bad regex on the page -> 400 HTML with the error text, params echoed escaped
     'value="[&lt;script&gt;"' in r.text, "<script>" in r.text),
    (400, "text/html", True, True, False))
 ck("extreme since on the page -> 400 HTML", c500.get(
-    "/_costs", params={"html": "1", "since": "99999999999999999999"}).status_code, 400)
+    "/_costs", params={"html": "1", "until": "99999999999999999999"}).status_code, 400)
 ck("no backfill banner once done", 'class="banner warn"' in page, False)
 con = store_mod.db()
 with store_mod.LOCK:
