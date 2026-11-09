@@ -174,9 +174,8 @@ def _parse_response_meta(raw_bytes):
 # --- billing -----------------------------------------------------------------
 # Approximate public list prices, USD per 1M tokens. EDIT as rates change.
 # Matched by LONGEST model-name prefix (so "claude-opus-4-8" beats the legacy
-# bare "claude-opus-4" entry) that the id does not continue with a digit: a
-# minor-version key must not match a dated id of its parent ("claude-fable-5-2"
-# vs "claude-fable-5-20260601"). est_usd is a DERIVED estimate; the authoritative
+# bare "claude-opus-4" entry) not followed by a digit, so "claude-fable-5-2" never
+# claims dated "claude-fable-5-20260601". est_usd is a DERIVED estimate; the authoritative
 # billing signal is the token breakdown itself. Write premiums: 5m=1.25x,
 # 1h=2x; reads=0.10x of input EXCEPT fable/mythos-5.1 and 5.2 (0.025x) and
 # opus-5.5 (0.05x) — a read rate is a per-row fact now, never derive it from `in`.
