@@ -28,7 +28,9 @@ Behavioural: a stub upstream (http.server thread) serves the captured catalog
 and SSE; the app is driven through starlette's TestClient; assertions read the
 totals, receipts, /_status, /_context and the subscriber envelopes.
 """
+import contextlib
 import http.server
+import io
 import json
 import os
 import socket
@@ -184,6 +186,14 @@ check("a catalog cost block, when one appears, overrides the seed (source=catalo
       and muse_mod.PRICES_META["muse-spark-9"] == {"in": 2.0, "cached_in": 0.2, "out": 8.0,
                                                    "currency": "USD", "source": "catalog"})
 muse_mod.PRICES_META.pop("muse-spark-9", None)
+_announce = io.StringIO()
+with contextlib.redirect_stdout(_announce):
+    muse_mod.learn_catalog({"data": [{"id": "muse-spark-1.30"}, {"id": "muse-spark-1.3-x"}]})
+check("catalog unpriced announce uses billing's digit boundary (muse-spark-1.30 is not muse-spark-1.3)",
+      "'muse-spark-1.30'" in _announce.getvalue()
+      and "'muse-spark-1.3-x'" not in _announce.getvalue()
+      and billing_mod._price_for("muse-spark-1.30", table=muse_mod.PRICES_META) is None,
+      _announce.getvalue())
 muse_mod.learn_catalog(json.loads(CATALOG))       # restore the live roster
 check("stats count the product request", muse_mod._MUSE_STATS["product_requests"] == 1)
 flush()

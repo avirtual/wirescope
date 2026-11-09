@@ -561,6 +561,26 @@ check("fable/mythos-5.2 speed=standard ignores the fast row",
 check("fable-5 and fable-5.1 have no fast row (fast keeps standard rates)",
       lp._price_for("claude-fable-5-1", speed="fast")["in"] == 10.0
       and lp._price_for("claude-fable-5", speed="fast")["in"] == 10.0)
+FABLE_5 = {"in": 10.0, "out": 50.0, "cache_write_5m": 12.5,
+           "cache_write_1h": 20.0, "cache_read": 1.00}
+check("dated fable-5 / mythos-5 ids price at the 5.0 row, not 5.2's",
+      lp._price_for("claude-fable-5-20260601") == FABLE_5
+      and lp._price_for("claude-mythos-5-20260601") == FABLE_5)
+check("dated fable-5 / mythos-5 ids keep standard 5.0 rates under fast",
+      lp._price_for("claude-fable-5-20260601", speed="fast") == FABLE_5
+      and lp._price_for("claude-mythos-5-20260601", speed="fast") == FABLE_5)
+check("5.2, dated 5.1 / 5.2 / opus-5.5 ids still resolve to their own rows",
+      lp._price_for("claude-fable-5-2") == FABLE_52
+      and lp._price_for("claude-fable-5-2-20261109") == FABLE_52
+      and lp._price_for("claude-fable-5-2-20261109", speed="fast")["in"] == 16.0
+      and lp._price_for("claude-fable-5-1-20260901")["cache_read"] == 0.25
+      and lp._price_for("claude-opus-5-5-20260922") == {
+          "in": 4.0, "out": 20.0, "cache_write_5m": 5.0,
+          "cache_write_1h": 8.0, "cache_read": 0.20})
+check("a key followed by a non-digit still matches ([1m] suffix, dated legacy opus-4-1)",
+      lp._price_for("claude-sonnet-5-5[1m]")["cache_read"] == 0.10
+      and lp._price_for("claude-fable-5[1m]") == FABLE_5
+      and lp._price_for("claude-opus-4-1-20250805")["in"] == 15.0)
 # sonnet-5's scheduled 2026-09-01 increase to $3/$15 was WITHDRAWN — $2/$10 is
 # now the standard rate. Pinned at a date PAST the old cutover so a resurrected
 # PRICES_DATED entry fails here instead of silently over-pricing every receipt.
