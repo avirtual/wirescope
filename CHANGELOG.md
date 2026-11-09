@@ -5,6 +5,10 @@ Convention: add the new version's entry at the top of the release-history sectio
 One entry per tag; a line per meaningful change; measurements inline where they justify the change.
 Deep rationale lives in the module docstrings and INTEGRATION.md / SUBSCRIBERS.md / WIRESCOPE.md — this file is the "what changed when" index.
 
+## v0.6.87 — 2026-11-09 — price keys stop at a digit boundary
+
+- **A price key no longer matches a model id that continues with a digit.** `_price_for` picks the longest matching key, so the v0.6.86 `claude-fable-5-2` / `claude-mythos-5-2` rows also claimed the dated 5.0 ids (`claude-fable-5-20260601`). Those ids priced reads at $0.20 instead of $1.00 and picked up 5.2's fast row, which 5.0 doesn't have. Now a minor-version key never claims a dated id of its parent. This is the same rule clodex's `wire/billing.js` uses (reported by clodex while vendoring v0.6.86). Replaying all 29 model ids the managed deployment has priced, old code vs new, at standard and fast speed: none changed. The muse unpriced-catalog warning uses the same rule.
+
 ## v0.6.86 — 2026-11-09 — Claude Fable 5.2 / Mythos 5.2 pricing
 
 - **Price rows for `claude-fable-5-2` and `claude-mythos-5-2`** (released 2026-11-09): $8 in / $40 out, writes $10 (5m) / $16 (1h), cache read $0.20 (0.025x). Fast mode is $16/$80; its cache columns are derived ($20 / $32 / $0.40) because the pricing page prints none. Before this, `_price_for`'s longest-prefix match billed 5.2 at `claude-fable-5`'s row ($10/$50, read $1.00): reads 5x over and everything else 1.25x over, with no unpriced warning. No 5.2 traffic had reached the managed deployment before the cut, so no stored totals are affected.
