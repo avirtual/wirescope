@@ -530,6 +530,37 @@ check("mythos-5.1 shares the 0.025x read; mythos-5 keeps $1.00",
 check("fable-5.1 is otherwise identical to fable-5 (in/out/writes)",
       all(lp._price_for("claude-fable-5-1")[k] == lp._price_for("claude-fable-5")[k]
           for k in ("in", "out", "cache_write_5m", "cache_write_1h")))
+FABLE_52 = {"in": 8.0, "out": 40.0, "cache_write_5m": 10.0,
+            "cache_write_1h": 16.0, "cache_read": 0.20}
+check("fable-5.2 priced $8/$40, writes 10/16, read 0.025x ($0.20) — not fable-5's row",
+      lp._price_for("claude-fable-5-2") == FABLE_52)
+check("mythos-5.2 priced $8/$40, writes 10/16, read 0.025x ($0.20)",
+      lp._price_for("claude-mythos-5-2") == FABLE_52)
+check("fable-5.2 dated id keeps the 5.2 rates, not fable-5's",
+      lp._price_for("claude-fable-5-2-20261109") == FABLE_52)
+check("fable-5 and fable-5.1 are untouched by the 5.2 rows",
+      lp._price_for("claude-fable-5") == {"in": 10.0, "out": 50.0,
+                                          "cache_write_5m": 12.5,
+                                          "cache_write_1h": 20.0,
+                                          "cache_read": 1.00}
+      and lp._price_for("claude-fable-5-1") == {"in": 10.0, "out": 50.0,
+                                                "cache_write_5m": 12.5,
+                                                "cache_write_1h": 20.0,
+                                                "cache_read": 0.25})
+check("fable-5.2 fast row: $16/$80, writes 20/32, read $0.40",
+      lp._price_for("claude-fable-5-2", speed="fast") == {
+          "in": 16.0, "out": 80.0, "cache_write_5m": 20.0,
+          "cache_write_1h": 32.0, "cache_read": 0.40})
+check("mythos-5.2 fast row matches fable-5.2's",
+      lp._price_for("claude-mythos-5-2", speed="fast") == {
+          "in": 16.0, "out": 80.0, "cache_write_5m": 20.0,
+          "cache_write_1h": 32.0, "cache_read": 0.40})
+check("fable/mythos-5.2 speed=standard ignores the fast row",
+      lp._price_for("claude-fable-5-2", speed="standard") == FABLE_52
+      and lp._price_for("claude-mythos-5-2", speed="standard") == FABLE_52)
+check("fable-5 and fable-5.1 have no fast row (fast keeps standard rates)",
+      lp._price_for("claude-fable-5-1", speed="fast")["in"] == 10.0
+      and lp._price_for("claude-fable-5", speed="fast")["in"] == 10.0)
 # sonnet-5's scheduled 2026-09-01 increase to $3/$15 was WITHDRAWN — $2/$10 is
 # now the standard rate. Pinned at a date PAST the old cutover so a resurrected
 # PRICES_DATED entry fails here instead of silently over-pricing every receipt.
@@ -560,7 +591,7 @@ check("sonnet-5.5 priced $2/$10, writes 2.50/4, read $0.10 (0.05x)",
 check("sonnet-5.5 dated id keeps the 0.10 read; sonnet-5 itself stays at 0.20",
       lp._price_for("claude-sonnet-5-5-20260928")["cache_read"] == 0.10
       and lp._price_for("claude-sonnet-5")["cache_read"] == 0.20)
-check("sonnet-5.5 has no fast-mode row (fast is opus-only)",
+check("sonnet-5.5 has no fast-mode row",
       lp._price_for("claude-sonnet-5-5", speed="fast")["in"] == 2.0)
 # fast mode: opus-5.5 fast is $8/$40 with its own 0.05x read stacked on the fast
 # base; opus-5 fast stays $10/$50/$1.00. The response's usage.speed drives it.
