@@ -5,6 +5,11 @@ Convention: add the new version's entry at the top of the release-history sectio
 One entry per tag; a line per meaningful change; measurements inline where they justify the change.
 Deep rationale lives in the module docstrings and INTEGRATION.md / SUBSCRIBERS.md / WIRESCOPE.md — this file is the "what changed when" index.
 
+## v0.6.86 — 2026-11-09 — Claude Fable 5.2 / Mythos 5.2 pricing
+
+- **Price rows for `claude-fable-5-2` and `claude-mythos-5-2`** (released 2026-11-09): $8 in / $40 out, writes $10 (5m) / $16 (1h), cache read $0.20 (0.025x). Fast mode is $16/$80; its cache columns are derived ($20 / $32 / $0.40) because the pricing page prints none. Before this, `_price_for`'s longest-prefix match billed 5.2 at `claude-fable-5`'s row ($10/$50, read $1.00): reads 5x over and everything else 1.25x over, with no unpriced warning. No 5.2 traffic had reached the managed deployment before the cut, so no stored totals are affected.
+- `test_quota.py`: the live-capture check requires only the 7d window. The `anthropic-ratelimit-unified-*` headers on the managed deployment have carried no 5h window since 2026-10-31, so the old check failed every suite run.
+
 ## v0.6.85 — 2026-10-23 — `/_costs`: cost history grouped by a regex over the agent name
 
 - **`GET /_costs` is a durable cost ledger that survives `/_prune`.** An hourly `cost_rollup` table in the store is fed from every receipt, on the writer thread. It is keyed by agent, session, provider, model, line (main, subagent, `sidecall:<kind>`, keepwarm) and agent_type. Until now the only cost history was the per-request receipts, which a full prune deletes: 456,605 of them on the managed deployment, about 2.5 minutes to scan.
