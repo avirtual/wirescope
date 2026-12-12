@@ -119,6 +119,59 @@ The guard generalizes past the case that motivated it: it defends against *any* 
 - **`main_line_only` uses the raw-signal predicate** from the section above, not `role == "parent"`.
 - **Feature-detect via `capabilities.hints.pop` on `/_identity`, never on `version`.** This is not housekeeping — it is the one failure the consumer cannot see. A proxy without pop support **accepts `once`/`main_line_only`/`expect_session` silently and ignores them** (unknown keys aren't rejected), so the payload never pops and rides **every request for the life of the session**. A catalogue is the largest thing on the wire and it is uncached at 1×, so the ignored-key path is also the most expensive one, and it is invisible from the consumer side: the model receives the menu, behaves plausibly, and nothing anywhere reports an error. Check the capability before posting a one-shot.
 
+### `pop_at` — when a one-shot pops
+
+`pop_at` is valid only with `once: true`. Any other combination, or a value outside the two below, is a 400.
+
+- **`"first_ok"` (the default; the same as leaving the field out)** is the v1 behaviour above, byte for byte: one ride, popped on the first 200.
+- **`"turn_end"`** rides every main-line request of the turn its first ride landed in, and pops when that turn ends.
+
+```json
+POST /_hints?agent=<route>
+{"hints": [{"id": "memory-context", "text": "…", "ttl_s": 180, "once": true,
+            "turn_start_only": true, "pop_at": "turn_end",
+            "expect_session": "<session-uuid>"}]}
+```
+
+**Why turn-scoped.** A turn is N requests, and `first_ok` pops on the first one. When that request ends in `tool_use`, the request that writes the final text no longer carries the hint. Clodex measured this on its lead route over 7 days: in 0 of 2 multi-request hinted turns did the hint reach the final-text request. In one of them the model used the fact on request 1, could no longer see it on request 2, and disowned it. A fact meant to inform the answer has to be present when the answer is written.
+
+**The latch.** The first ride is chosen by the rules above, unchanged: eligibility, `expect_session`, the `turn_start_only` gate and TTL. That request records a latch:
+
+- the session id;
+- `L`, the shared settled-turn boundary index;
+- `H`, a hash of `messages[L]`, computed with `cache_control` stripped and string content treated as one text block;
+- `latched_at` and `rides`.
+
+`H` is computed on the request **as the client sent it, before any wirescope transform**, and so is every later re-check. The client re-sends its own history byte-identically, while wirescope's strips can edit or delete history messages between requests. Hashing the forwarded body would read those strips as a detach. If a first ride cannot judge a boundary at all, nothing latches and that hint behaves as `first_ok`.
+
+**The continuation rule.** While a hint is latched, every later request is judged in this order:
+
+1. **Raw subagent, keep-warm ping, or an `expect_session` stray:** no carry, and the latch is untouched.
+2. **Different session id:** DROP (`dropped_turn_changed`).
+3. **`messages[L]` absent, or its hash is not `H`:** DETACHED (`detached`). No carry, and the latch is untouched. This covers the CLI's WebSearch/WebFetch one-shot side requests, which share the session id and carry no subagent signal, and also compacted or shorter histories.
+4. **A pure-text user message after `L`** (text, and no `tool_result` block): DROP (`dropped_turn_changed`). A new user turn began.
+5. **Otherwise:** CARRY. A `tool_result` message that also holds hook or skill-load text (`PostToolUse … hook additional context`) is a continuation, not a turn start.
+
+Once latched, the `turn_start_only` gate no longer applies (it governs only the first ride) and neither does `ttl_s`. The turn end bounds the lifetime instead, with a hard cap of **`HINTS_TURN_MAX_S`** (env, default 3600) measured from `latched_at`. Past the cap the hint is dropped. **A detached latch lingers unridden** until the cap, a re-POST of the id, or a `DELETE`. Each of these clears the latch, and a re-POST is a new hint that latches afresh.
+
+**Pop at turn end.** A request that carried the hint and got a 200 with a `stop_reason` other than `tool_use` pops it. This is the same rule `receipts` uses for `is_turn`: `refusal` and `max_tokens` end a turn too. A 200 with `tool_use` keeps it latched (`kept_tool_use` in the receipt's `tail_hint_pops`). A non-200 rolls back exactly as in v1: the entry stays, and the continuation rule judges the retry.
+
+**Never a later turn.** Rules 2 and 4 are the backstop for a lost end-of-turn receipt (client disconnect, proxy crash). The next turn's first request drops the hint without carrying it. Replayed over the 40 newest captured sessions (1,411 latches): 0 carried into a later real turn, 9 dropped at a real new turn, 1,334 popped. **One edge is known and accepted:** if a request is aborted and the next user message carries both the interrupted tool's `tool_result` and the new text, rule 4 cannot see a pure-text message. That counts as the same turn, and the hint is carried.
+
+**Subagents neither ride nor drop.** Subagent requests share the route and the session id. Rule 3 already catches most of them, because their history lacks `messages[L]`. A fork-shaped subagent is the exception: it carries the parent's history plus a pure-text prompt, so it would hit rule 4 and kill the hint mid-turn. So `turn_end` judges main line with the same fail-closed raw-signal predicate as `main_line_only`, on the first ride and after it. In effect, `turn_end` implies `main_line_only`.
+
+**Cost.** The hint rides uncached at 1× on every request of the turn: about hint tokens × requests in the turn, against one request for `first_ok`. Keep turn-scoped payloads short.
+
+**Why the hint is not pinned at the turn's first user message.** Pinning the text at `messages[L]` would let requests 2..N read it from cache. But request injection is never in the client's history (see the module docstring), so on the next turn the client re-sends `messages[L]` without it. The prefix then diverges at `L`, and the whole previous turn is re-written at the cache-write premium. A tail append costs the hint tokens per request and never touches a cached segment.
+
+**Observability.**
+
+- The request record's `tail_hints` carries `latched` (the ids carried under a latch), `dropped_turn_changed` and `detached`. A request that only dropped or detached records `declined: "turn_latch"`.
+- The receipt's `tail_hint_pops` carries `kept_tool_use`.
+- `GET /_hints` shows `latched_at` and `rides` on each latched hint.
+- Feature-detect via `capabilities.hints.pop_at` on `/_identity`.
+- An older proxy ignores the unknown key, so `pop_at` there degrades to the `first_ok` single ride, not to a payload that rides forever.
+
 ## Endpoints
 
 ### `POST /_hints?agent=<pattern>`
@@ -147,7 +200,7 @@ v1 providers, both **silent unless they have something to say** — a provider t
 
 ### Discovery
 
-`GET /_identity` → `capabilities.hints` = `{available, enabled, system_tail_fallback, turn_start_gate, pop, native[], caps{}}`, and `endpoints.hints` = `/_hints`. **Gate on the capability, never on `version`.** Note `endpoints.hint` (no `s`) is an unrelated feature — the per-agent spawner-hint override.
+`GET /_identity` → `capabilities.hints` = `{available, enabled, system_tail_fallback, turn_start_gate, pop, pop_at, native[], caps{}}`, and `endpoints.hints` = `/_hints`. **Gate on the capability, never on `version`.** Note `endpoints.hint` (no `s`) is an unrelated feature — the per-agent spawner-hint override.
 
 Each per-feature flag exists because that feature's absence is **silently accepted** rather than rejected: `turn_start_gate` off → the hint bills on every request of a turn instead of the first; `pop` off → a one-shot rides forever. A truthy `hints` says the slot exists, never that a given behavior is implemented.
 

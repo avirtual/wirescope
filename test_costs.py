@@ -127,6 +127,30 @@ def oai(agent, sid, *, provider="meta", sidecall=None, text="All set."):
     return json.loads((out_dir / f"{stem}.response.json").read_text())
 
 
+print("[0] receipts hand stop_reason to the turn_end pop")
+from proxylab import hints as hints_mod                   # noqa: E402
+hints_mod.set_hints({"hints": [{"id": "te", "text": "T", "ttl_s": 60, "once": True,
+                                "pop_at": "turn_end"}]}, session="pop-sess")
+_pop_n = next(SEQ)
+hints_mod.inject({"messages": [{"role": "user", "content": "go"}], "tools": [{}]},
+                 session_id="pop-sess", req_id=_pop_n)
+_SEQ_SAVED, SEQ = SEQ, iter([_pop_n])
+rec = anth("pop-a", "pop-sess", stop="tool_use")
+SEQ = _SEQ_SAVED
+ck("receipt: a 200 + tool_use keeps the latched hint",
+   (rec.get("tail_hint_pops") or {}).get("kept_tool_use"), ["te"])
+_pop_n = next(SEQ)
+hints_mod.inject({"messages": [{"role": "user", "content": "go"},
+                               {"role": "assistant", "content": [{"type": "tool_use"}]},
+                               {"role": "user", "content": [{"type": "tool_result"}]}],
+                  "tools": [{}]}, session_id="pop-sess", req_id=_pop_n)
+_SEQ_SAVED, SEQ = SEQ, iter([_pop_n])
+rec = anth("pop-a", "pop-sess", stop="end_turn")
+SEQ = _SEQ_SAVED
+ck("receipt: a 200 + end_turn pops it", (rec.get("tail_hint_pops") or {}).get("popped"),
+   ["te"])
+ck("receipt: the popped hint is gone", hints_mod._SESSION_HINTS.get("pop-sess"), None)
+
 print("[1] live rows")
 rec = anth("live-a", "live-sess-a")
 ra = rows("agent=?", ("live-a",))
