@@ -742,5 +742,354 @@ check("over-total decline names the OFFENDER (not just 'over cap')",
 check("over-total decline lists what was DROPPED as a consequence",
       "standing" in (body.get("dropped") or []), str(body))
 
+print("\n[15] turn-scoped one-shots (pop_at: turn_end)")
+
+
+def _treset():
+    _reset()
+    h._LATCHED.clear()
+    h._RESERVED.clear()
+
+
+_TU1 = {"role": "user", "content": [{"type": "text", "text": "do the thing"}]}
+_TA1 = {"role": "assistant", "content": [
+    {"type": "tool_use", "id": "t1", "name": "Bash", "input": {}}]}
+_TR1 = {"role": "user", "content": [
+    {"type": "tool_result", "tool_use_id": "t1", "content": "one"}]}
+_TA2 = {"role": "assistant", "content": [
+    {"type": "tool_use", "id": "t2", "name": "Bash", "input": {}}]}
+_TR2 = {"role": "user", "content": [
+    {"type": "tool_result", "tool_use_id": "t2", "content": "two"}]}
+_TR2_HOOK = {"role": "user", "content": [
+    {"type": "tool_result", "tool_use_id": "t2", "content": "two"},
+    {"type": "text", "text": "<system-reminder>\nPostToolUse:Bash hook additional "
+                             "context: [agent:from lead] ping\n</system-reminder>"}]}
+_TEND = {"role": "assistant", "content": [{"type": "text", "text": "done"}]}
+_TU2 = {"role": "user", "content": [{"type": "text", "text": "next thing"}]}
+_TE = {"id": "memctx", "text": "TURN-PAYLOAD", "ttl_s": 180, "once": True,
+       "turn_start_only": True, "pop_at": "turn_end"}
+
+
+def _req(*msgs, sys=None):
+    o = {"messages": copy.deepcopy(list(msgs)), "tools": [{"name": "Bash"}],
+         "max_tokens": 32000}
+    if sys:
+        o["system"] = sys
+    return o
+
+
+def _rode(o):
+    return "TURN-PAYLOAD" in json.dumps(o)
+
+
+def _send(o, rid, sid="S", **kw):
+    return h.inject(o, agent="tr", session_id=sid, req_id=rid, **kw) or {}
+
+
+def _latched():
+    return h._LATCHED.get(("agent", "tr", "memctx"))
+
+
+def _armed():
+    return "memctx" in (h._AGENT_HINTS.get("tr") or {})
+
+
+_treset()
+code, body = h.set_hints({"hints": [_TE]}, agent="tr")
+check("turn_end: POST accepted", code == 200, str(body))
+r1 = _req(_TU1)
+l1 = _send(r1, 5001)
+check("turn_end: request 1 carries and latches",
+      _rode(r1) and l1.get("latched") == ["memctx"] and _latched() is not None,
+      str(l1))
+rs = (h.read_scope(agent="tr")["agent_hints"] or [{}])[0]
+check("GET readback shows latched_at and rides for a latched hint",
+      rs.get("rides") == 1 and isinstance(rs.get("latched_at"), float), str(rs))
+c1 = h.commit_pops(5001, 200, session_id="S", ends_turn=False)
+check("200 + tool_use keeps a latched hint (kept_tool_use, not popped)",
+      c1 and c1.get("kept_tool_use") == ["memctx"] and c1["popped"] == []
+      and _armed(), str(c1))
+r2 = _req(_TU1, _TA1, _TR1)
+l2 = _send(r2, 5002)
+check("request 2 (tool_result) carries: turn_start_only bypassed once latched",
+      _rode(r2) and l2.get("latched") == ["memctx"], str(l2))
+check("request 2 placement is unchanged: appended to the tool_result message",
+      l2.get("msg_idx") == 2 and l2.get("mode") == "user_tail"
+      and r2["messages"][2]["content"][-1]["text"].endswith("</system-reminder>"),
+      str(l2))
+h.commit_pops(5002, 200, session_id="S", ends_turn=False)
+r3 = _req(_TU1, _TA1, _TR1, _TA2, _TR2)
+l3 = _send(r3, 5003)
+check("request 3 carries", _rode(r3) and l3.get("latched") == ["memctx"], str(l3))
+check("rides counts every carrying request", (_latched() or {}).get("rides") == 3)
+c3 = h.commit_pops(5003, 200, session_id="S", ends_turn=True)
+check("200 + end_turn POPS it", c3 and c3["popped"] == ["memctx"]
+      and "kept_tool_use" not in c3, str(c3))
+check("pop clears the latch and the registry entry", _latched() is None and not _armed())
+r4 = _req(_TU1, _TA1, _TR1, _TA2, _TR2, _TEND, _TU2)
+_send(r4, 5004)
+check("a popped turn_end hint never rides the next turn", not _rode(r4))
+
+_treset()
+h.set_hints({"hints": [_TE]}, agent="tr")
+_send(_req(_TU1), 5011)
+h.commit_pops(5011, 200, session_id="S", ends_turn=False)
+_send(_req(_TU1, _TA1, _TR1), 5012)
+rb = h.commit_pops(5012, 529, session_id="S", ends_turn=False)
+check("non-200 on request 2 rolls back (entry and latch stay)",
+      rb and rb["rolled_back"] == ["memctx"] and _armed() and _latched() is not None,
+      str(rb))
+r2b = _req(_TU1, _TA1, _TR1)
+l2b = _send(r2b, 5013)
+check("the retry still carries it", _rode(r2b) and l2b.get("latched") == ["memctx"],
+      str(l2b))
+
+_treset()
+h.set_hints({"hints": [_TE]}, agent="tr")
+_send(_req(_TU1), 5021)
+h.commit_pops(5021, 200, session_id="S", ends_turn=False)
+_send(_req(_TU1, _TA1, _TR1), 5022)
+r_next = _req(_TU1, _TA1, _TR1, _TEND, _TU2)
+l_next = _send(r_next, 5023)
+check("backstop: with no end_turn receipt, the next turn's first request DROPS it "
+      "unridden", not _rode(r_next)
+      and l_next.get("dropped_turn_changed") == ["memctx"], str(l_next))
+check("a turn_changed drop clears the latch and the entry",
+      _latched() is None and not _armed())
+r_after = _req(_TU1, _TA1, _TR1, _TEND, _TU2, _TA1, _TR1)
+_send(r_after, 5024)
+check("a dropped hint never rides again", not _rode(r_after))
+
+_treset()
+h.set_hints({"hints": [_TE]}, agent="tr")
+_send(_req(_TU1), 5031)
+h.commit_pops(5031, 200, session_id="S", ends_turn=False)
+sub = _req({"role": "user", "content": [{"type": "text", "text": "explore x"}]},
+           sys=_SUB_SYS)
+lsub = _send(sub, 5032)
+check("mid-turn raw subagent request does not carry it",
+      not _rode(sub) and (lsub.get("pop_declined") or {}).get("memctx") == "subagent",
+      str(lsub))
+check("mid-turn raw subagent request does not drop it",
+      _armed() and (_latched() or {}).get("rides") == 1)
+hdr_sub = _req(_TU1, _TA1, _TR1)
+_send(hdr_sub, 5033, agent_id="sub-instance-1")
+check("x-claude-code-agent-id request neither carries nor drops it",
+      not _rode(hdr_sub) and _armed() and (_latched() or {}).get("rides") == 1)
+ping = _req(_TU1, _TA1, _TR1)
+ping["max_tokens"] = 1
+_send(ping, 5034)
+check("a keep-warm ping neither carries nor drops it",
+      not _rode(ping) and _armed() and (_latched() or {}).get("rides") == 1)
+r_main = _req(_TU1, _TA1, _TR1)
+_send(r_main, 5035)
+check("the next main-line request still carries it after a subagent", _rode(r_main))
+
+_treset()
+h.set_hints({"hints": [_TE]}, agent="tr")
+_send(_req(_TU1), 5041)
+h.commit_pops(5041, 200, session_id="S", ends_turn=False)
+fork = _req(_TU1, _TA1, _TR1,
+            {"role": "user", "content": [{"type": "text", "text": "fork: audit it"}]},
+            sys=_SUB_SYS)
+lfork = _send(fork, 5042)
+check("fork-shaped subagent (parent history + pure-text prompt) neither carries "
+      "nor drops it", not _rode(fork) and _armed() and _latched() is not None
+      and not lfork.get("dropped_turn_changed"), str(lfork))
+r_fm = _req(_TU1, _TA1, _TR1)
+_send(r_fm, 5043)
+check("main line still carries it after a fork-shaped subagent", _rode(r_fm))
+
+_treset()
+h.set_hints({"hints": [_TE]}, agent="tr")
+_send(_req(_TU1), 5051)
+h.commit_pops(5051, 200, session_id="S", ends_turn=False)
+h._AGENT_HINTS["tr"]["memctx"]["set_at"] -= 1000
+r_ttl = _req(_TU1, _TA1, _TR1)
+_send(r_ttl, 5052)
+check("TTL lapsing mid-turn AFTER the latch: it still rides", _rode(r_ttl))
+h.commit_pops(5052, 200, session_id="S", ends_turn=False)
+_latched()["latched_at"] -= h.HINTS_TURN_MAX_S + 1
+r_cap = _req(_TU1, _TA1, _TR1, _TA2, _TR2)
+_send(r_cap, 5053)
+check("past HINTS_TURN_MAX_S since the latch it is DROPPED",
+      not _rode(r_cap) and not _armed() and _latched() is None)
+
+_treset()
+h.set_hints({"hints": [_TE]}, agent="tr")
+_send(_req(_TU1), 5061)
+h.commit_pops(5061, 200, session_id="S", ends_turn=False)
+h.clear_hints(agent="tr", hint_id="memctx")
+check("DELETE &id= clears the latch", _latched() is None)
+r_del = _req(_TU1, _TA1, _TR1)
+_send(r_del, 5062)
+check("after DELETE &id= the next request does not carry it", not _rode(r_del))
+h.set_hints({"hints": [_TE]}, agent="tr")
+_send(_req(_TU1), 5063)
+h.clear_hints(agent="tr")
+check("a whole-scope DELETE clears the latch too", not h._LATCHED)
+
+_treset()
+_TE_V1 = {k: v for k, v in _TE.items() if k != "pop_at"}
+h.set_hints({"hints": [_TE_V1]}, agent="tr")
+check("default (pop_at absent): entry has exactly the v1 one-shot key set",
+      set(h._AGENT_HINTS["tr"]["memctx"]) == {
+          "id", "text", "set_at", "ttl_s", "turn_start_only", "source", "once",
+          "main_line_only", "expect_session", "armed_at"},
+      str(h._AGENT_HINTS["tr"]["memctx"]))
+d1 = _req(_TU1)
+dl1 = _send(d1, 5071)
+dc1 = h.commit_pops(5071, 200, session_id="S", ends_turn=False)
+check("default: one ride, popped on the first 200 even when it ends in tool_use",
+      _rode(d1) and dc1 == {"popped": ["memctx"], "rolled_back": [],
+                            "status_code": 200, "delivered_session": "S"}
+      and not _armed(), str(dc1))
+check("default: no latch is ever created", not h._LATCHED and "latched" not in dl1)
+d2 = _req(_TU1, _TA1, _TR1)
+_send(d2, 5072)
+check("default: request 2 does not carry it", not _rode(d2))
+_treset()
+h.set_hints({"hints": [_TE]}, agent="tr")
+t1 = _req(_TU1)
+tl1 = _send(t1, 5073)
+check("turn_end request 1 is byte-identical on the wire to the default's",
+      json.dumps(t1) == json.dumps(d1)
+      and {k: v for k, v in tl1.items() if k != "latched"} == dl1, str(tl1))
+_treset()
+h.set_hints({"hints": [{**_TE, "pop_at": "first_ok"}]}, agent="tr")
+f1 = _req(_TU1)
+_send(f1, 5074)
+fc1 = h.commit_pops(5074, 200, session_id="S", ends_turn=False)
+check("explicit pop_at:first_ok behaves as the default",
+      _rode(f1) and fc1["popped"] == ["memctx"] and not h._LATCHED, str(fc1))
+code, body = h.set_hints({"hints": [{"id": "x", "text": "t", "ttl_s": 60,
+                                     "pop_at": "turn_end"}]}, agent="tr")
+check("pop_at without once:true is 400 with a reason naming once",
+      code == 400 and "once" in body["reason"], str(body))
+code, body = h.set_hints({"hints": [{**_TE, "pop_at": "turn"}]}, agent="tr")
+check("a bad pop_at value is 400", code == 400 and "pop_at" in body["reason"],
+      str(body))
+code, body = h.set_hints({"hints": [{**_TE, "pop_at": True}]}, agent="tr")
+check("a non-string pop_at is 400", code == 400 and "pop_at" in body["reason"],
+      str(body))
+
+_treset()
+h.set_hints({"hints": [_TE]}, agent="tr")
+_send(_req(_TU1), 5081)
+h.commit_pops(5081, 200, session_id="S", ends_turn=False)
+r_hook = _req(_TU1, _TA1, _TR1, _TA2, _TR2_HOOK)
+l_hook = _send(r_hook, 5082)
+check("PostToolUse hook text inside a tool_result message is a continuation: "
+      "it carries, no drop", _rode(r_hook) and _armed()
+      and not l_hook.get("dropped_turn_changed"), str(l_hook))
+
+_treset()
+h.set_hints({"hints": [_TE]}, agent="tr")
+_send(_req(_TU1), 5091)
+h.commit_pops(5091, 200, session_id="S", ends_turn=False)
+side = {"messages": [{"role": "user", "content":
+                      "Perform a web search for the query: x"}],
+        "tools": [{"name": "web_search"}], "max_tokens": 32000,
+        "system": [{"type": "text", "text": "You are an assistant for "
+                    "performing a web search tool use"}]}
+l_side = _send(side, 5092)
+check("side request mid-turn (one pure-text message, same session) does not "
+      "carry it", not _rode(side) and l_side.get("detached") == ["memctx"],
+      str(l_side))
+check("side request mid-turn does not drop it", _armed() and _latched() is not None)
+r_sm = _req(_TU1, _TA1, _TR1)
+_send(r_sm, 5093)
+check("main line still carries it after a side request", _rode(r_sm))
+
+_treset()
+h.set_hints({"hints": [_TE]}, agent="tr")
+_P0 = {"role": "user", "content": [{"type": "text", "text": "earlier"}]}
+_send(_req(_P0, _TEND, _TU1), 5101)
+h.commit_pops(5101, 200, session_id="S", ends_turn=False)
+check("latch records the settled boundary index", (_latched() or {}).get("L") == 2)
+short = _req({"role": "user", "content": [{"type": "text", "text": "summary"}]},
+             _TA1)
+l_short = _send(short, 5102)
+check("a shorter history lacking messages[L] is DETACHED (no carry, no drop)",
+      not _rode(short) and l_short.get("detached") == ["memctx"] and _armed(),
+      str(l_short))
+edited = _req(_P0, _TEND, {"role": "user", "content": [
+    {"type": "text", "text": "do the thing, edited"}]}, _TA1, _TR1)
+_send(edited, 5103)
+check("messages[L] with a different hash is DETACHED",
+      not _rode(edited) and _armed() and _latched() is not None)
+cc = _req(_P0, _TEND, _TU1, _TA1, _TR1)
+cc["messages"][2] = {"role": "user", "content": [
+    {"type": "text", "text": "do the thing", "cache_control": {"type": "ephemeral"}}]}
+_send(cc, 5104)
+check("the latch hash ignores cache_control on messages[L]", _rode(cc))
+strc = _req(_P0, _TEND, {"role": "user", "content": "do the thing"}, _TA1, _TR1)
+_send(strc, 5105)
+check("the latch hash treats string content as one text block", _rode(strc))
+
+_treset()
+h.set_hints({"hints": [_TE]}, agent="tr")
+_send(_req(_TU1), 5111)
+h.commit_pops(5111, 200, session_id="S", ends_turn=False)
+other = _req(_TU1, _TA1, _TR1)
+l_other = _send(other, 5112, sid="S2")
+check("a different session DROPS it", not _rode(other)
+      and l_other.get("dropped_turn_changed") == ["memctx"] and not _armed(),
+      str(l_other))
+_treset()
+h.set_hints({"hints": [{**_TE, "expect_session": "S"}]}, agent="tr")
+_send(_req(_TU1), 5113)
+h.commit_pops(5113, 200, session_id="S", ends_turn=False)
+stray = _req(_TU1, _TA1, _TR1)
+l_stray = _send(stray, 5114, sid="stray-probe")
+check("with expect_session, another session is a STRAY: refused, latch kept",
+      not _rode(stray) and _armed() and _latched() is not None
+      and (l_stray.get("pop_declined") or {}).get("memctx") == "session_mismatch",
+      str(l_stray))
+r_back = _req(_TU1, _TA1, _TR1)
+_send(r_back, 5115)
+check("the expected session still carries it after a stray", _rode(r_back))
+
+_treset()
+h.set_hints({"hints": [_TE]}, agent="tr")
+_send(_req(_TU1), 5121)
+h.commit_pops(5121, 200, session_id="S", ends_turn=False)
+h.set_hints({"hints": [_TE]}, agent="tr")
+check("a re-POST of the same id clears the latch (a re-POST is a new hint)",
+      _latched() is None)
+r_rp = _req(_TU1, _TA1, _TR1)
+l_rp = _send(r_rp, 5122)
+check("the re-POSTed hint is judged by first-ride rules again (mid-loop: gated)",
+      not _rode(r_rp) and l_rp.get("declined") == "turn_start_gate", str(l_rp))
+c_stale = h.commit_pops(5121, 200, session_id="S", ends_turn=True)
+check("a stale reservation from the old latch cannot pop the re-POSTed hint",
+      _armed(), str(c_stale))
+_treset()
+
+h.set_hints({"hints": [_TE]}, agent="tr")
+c_r1 = _req(_P0, _TEND, {"role": "user", "content": [
+    {"type": "text", "text": "do the thing"},
+    {"type": "text", "text": "<system-reminder>\nnag\n</system-reminder>"}]})
+raw1 = json.dumps(c_r1).encode()
+w_r1 = copy.deepcopy(c_r1)
+w_r1["messages"][2]["content"].pop()
+_send(w_r1, 5131, client_body=raw1)
+check("latch keys on the CLIENT body, not the transformed one",
+      (_latched() or {}).get("H") == h._msg_hash(c_r1["messages"][2]))
+h.commit_pops(5131, 200, session_id="S", ends_turn=False)
+c_r2 = _req(*c_r1["messages"], _TA1, _TR1)
+w_r2 = copy.deepcopy(c_r2)
+w_r2["messages"][2]["content"].pop()
+w_r2["messages"].pop(1)
+_send(w_r2, 5132, client_body=json.dumps(c_r2).encode())
+check("a wirescope strip that edits or shifts messages[L] does not detach it "
+      "(rehash on the client bytes)", _rode(w_r2))
+w_r3 = _req(_P0, _TEND, {"role": "user", "content": [
+    {"type": "text", "text": "do the thing"}]}, _TA1, _TR1)
+_send(w_r3, 5133)
+check("without client_body the transformed body is what is judged",
+      not _rode(w_r3) and _armed())
+_treset()
+
 print(f"\n{'ALL PASS' if not _fails else str(len(_fails)) + ' FAILURE(S): ' + str(_fails)}")
 sys.exit(1 if _fails else 0)
