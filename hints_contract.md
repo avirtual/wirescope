@@ -142,12 +142,12 @@ POST /_hints?agent=<route>
 - `H`, a hash of `messages[L]`, computed with `cache_control` stripped and string content treated as one text block;
 - `latched_at` and `rides`.
 
-`H` is computed on the request **as the client sent it, before any wirescope transform**, and so is every later re-check. The client re-sends its own history byte-identically, while wirescope's strips can edit or delete history messages between requests. Hashing the forwarded body would read those strips as a turn change. If a first ride cannot judge a boundary at all, nothing latches and that hint behaves as `first_ok`.
+`H` is computed on the request **as the client sent it, before any wirescope transform**, and so is every later re-check. The client re-sends its own history byte-identically, while wirescope's strips can edit or delete history messages between requests. Hashing the forwarded body would read those strips as a detach. If a first ride cannot judge a boundary at all, nothing latches and that hint behaves as `first_ok`.
 
 **The continuation rule.** While a hint is latched, every later request is judged in this order:
 
 1. **Raw subagent, keep-warm ping, or an `expect_session` stray:** no carry, and the latch is untouched.
-2. **Different session id:** DROP (`dropped_turn_changed`). A `/clear` rotation lands here.
+2. **Different session id:** DROP (`dropped_turn_changed`).
 3. **`messages[L]` absent, or its hash is not `H`:** DETACHED (`detached`). No carry, and the latch is untouched. This covers the CLI's WebSearch/WebFetch one-shot side requests, which share the session id and carry no subagent signal, and also compacted or shorter histories.
 4. **A pure-text user message after `L`** (text, and no `tool_result` block): DROP (`dropped_turn_changed`). A new user turn began.
 5. **Otherwise:** CARRY. A `tool_result` message that also holds hook or skill-load text (`PostToolUse … hook additional context`) is a continuation, not a turn start.
@@ -169,6 +169,7 @@ Once latched, the `turn_start_only` gate no longer applies (it governs only the 
 - The request record's `tail_hints` carries `latched` (the ids carried under a latch), `dropped_turn_changed` and `detached`. A request that only dropped or detached records `declined: "turn_latch"`.
 - The receipt's `tail_hint_pops` carries `kept_tool_use`.
 - `GET /_hints` shows `latched_at` and `rides` on each latched hint.
+- Feature-detect via `capabilities.hints.pop_at` on `/_identity`.
 - An older proxy ignores the unknown key, so `pop_at` there degrades to the `first_ok` single ride, not to a payload that rides forever.
 
 ## Endpoints
@@ -199,7 +200,7 @@ v1 providers, both **silent unless they have something to say** — a provider t
 
 ### Discovery
 
-`GET /_identity` → `capabilities.hints` = `{available, enabled, system_tail_fallback, turn_start_gate, pop, native[], caps{}}`, and `endpoints.hints` = `/_hints`. **Gate on the capability, never on `version`.** Note `endpoints.hint` (no `s`) is an unrelated feature — the per-agent spawner-hint override.
+`GET /_identity` → `capabilities.hints` = `{available, enabled, system_tail_fallback, turn_start_gate, pop, pop_at, native[], caps{}}`, and `endpoints.hints` = `/_hints`. **Gate on the capability, never on `version`.** Note `endpoints.hint` (no `s`) is an unrelated feature — the per-agent spawner-hint override.
 
 Each per-feature flag exists because that feature's absence is **silently accepted** rather than rejected: `turn_start_gate` off → the hint bills on every request of a turn instead of the first; `pop` off → a one-shot rides forever. A truthy `hints` says the slot exists, never that a given behavior is implemented.
 

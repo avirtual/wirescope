@@ -61,8 +61,8 @@ TURN-SCOPED ONE-SHOTS (`once` + `pop_at:"turn_end"`, hints_contract.md § pop_at
 the first ride LATCHES the turn (session, settled-boundary index L, hash of
 messages[L]); every later main-line request that still holds that message with
 no pure-text user message after it carries the hint, and it pops on the first
-200 whose stop_reason is not tool_use (receipts' `is_turn` rule). A different
-session or a new user turn drops it; a request that lacks messages[L] is
+200 whose stop_reason is not tool_use (receipts' `is_turn` rule). A new user
+turn drops it; a request that lacks messages[L] is
 detached and leaves it latched. The latch lives in `_LATCHED`, never on the
 registry entry.
 """
@@ -482,7 +482,7 @@ def _client_messages(obj, gate_info):
     return gi["_client_msgs"]
 
 
-def _turn_verdict(latch, h, obj, session, agent_id, msgs):
+def _turn_verdict(latch, h, obj, session, agent_id, gate_info):
     if _is_raw_subagent(obj, agent_id):
         return "hold", "subagent"
     if _is_ping(obj):
@@ -492,12 +492,25 @@ def _turn_verdict(latch, h, obj, session, agent_id, msgs):
         return "hold", "session_mismatch"
     if session != latch["session"]:
         return "turn_changed", None
+    msgs = _client_messages(obj, gate_info)
     at = latch["L"]
     if at >= len(msgs) or _msg_hash(msgs[at]) != latch["H"]:
         return "detached", None
     if any(_is_pure_text_user(m) for m in msgs[at + 1:]):
         return "turn_changed", None
     return "carry", None
+
+
+def _evict_oldest_latch():
+    lk = min(_LATCHED, key=lambda k: _LATCHED[k]["latched_at"])
+    _LATCHED.pop(lk, None)
+    kind, scope, hid = lk
+    reg = _AGENT_HINTS if kind == "agent" else _SESSION_HINTS
+    (reg.get(scope) or {}).pop(hid, None)
+    if scope in reg and not reg[scope]:
+        reg.pop(scope, None)
+    print(f"[hints] DROP {hid} latch evicted (oldest of {_LATCHED_MAX})",
+          flush=True)
 
 
 def _ride_latches(hints, session_id):
@@ -508,8 +521,8 @@ def _ride_latches(hints, session_id):
             continue
         latch = _LATCHED.get(lk)
         if latch is None and h.get("_turn_key"):
-            if len(_LATCHED) > _LATCHED_MAX:
-                _LATCHED.clear()
+            while len(_LATCHED) >= _LATCHED_MAX:
+                _evict_oldest_latch()
             at, digest = h["_turn_key"]
             latch = _LATCHED[lk] = {"session": session_id, "L": at, "H": digest,
                                     "latched_at": time.time(), "rides": 0}
@@ -853,7 +866,7 @@ def effective(session, agent, obj=None, gate_info=None):
             latch = _LATCHED.get(lk) if obj is not None else None
             if latch is not None:
                 act, why = _turn_verdict(latch, h, obj, session, agent_id,
-                                         _client_messages(obj, gate_info))
+                                         gate_info)
                 if act == "carry":
                     keep.append({**h, "_scope": scope, "source": kind,
                                  "_latch": lk, "_riding": True})

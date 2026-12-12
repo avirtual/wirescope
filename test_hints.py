@@ -569,6 +569,8 @@ check("endpoints.hint stays /_hint (distinct feature, NOT tail hints)",
 check("capabilities.hints.pop advertises one-shot payloads (a proxy without it "
       "accepts the keys and ships the payload EVERY request instead of once)",
       _caps["hints"].get("pop") is True)
+check("capabilities.hints.pop_at advertises turn-scoped one-shots",
+      _caps["hints"].get("pop_at") is True)
 # DRIFT GUARD: every per-feature flag the contract tells consumers to gate on
 # must actually be advertised. Asserting the KEY SET (not each key separately)
 # is what catches a capability that gets implemented and never announced —
@@ -576,7 +578,8 @@ check("capabilities.hints.pop advertises one-shot payloads (a proxy without it "
 # per-key check passes happily while the set is short.
 check("advertised capability keys match the contract exactly",
       set(_caps["hints"]) == {"available", "enabled", "system_tail_fallback",
-                              "turn_start_gate", "pop", "native", "caps"},
+                              "turn_start_gate", "pop", "pop_at", "native",
+                              "caps"},
       str(sorted(_caps["hints"])))
 
 
@@ -1054,6 +1057,11 @@ _treset()
 h.set_hints({"hints": [_TE]}, agent="tr")
 _send(_req(_TU1), 5121)
 h.commit_pops(5121, 200, session_id="S", ends_turn=False)
+r_fly, r_fly2 = _req(_TU1, _TA1, _TR1), _req(_TU1, _TA1, _TR1)
+_send(r_fly, 5120)
+_send(r_fly2, 5119)
+check("requests of the latched turn still in flight carry it",
+      _rode(r_fly) and _rode(r_fly2))
 h.set_hints({"hints": [_TE]}, agent="tr")
 check("a re-POST of the same id clears the latch (a re-POST is a new hint)",
       _latched() is None)
@@ -1061,9 +1069,46 @@ r_rp = _req(_TU1, _TA1, _TR1)
 l_rp = _send(r_rp, 5122)
 check("the re-POSTed hint is judged by first-ride rules again (mid-loop: gated)",
       not _rode(r_rp) and l_rp.get("declined") == "turn_start_gate", str(l_rp))
-c_stale = h.commit_pops(5121, 200, session_id="S", ends_turn=True)
-check("a stale reservation from the old latch cannot pop the re-POSTed hint",
-      _armed(), str(c_stale))
+c_stale = h.commit_pops(5120, 200, session_id="S", ends_turn=True)
+check("a stale in-flight reservation from the old latch cannot pop the re-POSTed hint",
+      _armed() and (c_stale or {}).get("popped") == [], str(c_stale))
+r_new = _req(_TU1)
+_send(r_new, 5123)
+check("the re-POSTed hint latches afresh at a turn start",
+      _rode(r_new) and _latched() is not None)
+c_stale2 = h.commit_pops(5119, 200, session_id="S", ends_turn=True)
+check("a stale reservation cannot pop the hint once it has latched afresh",
+      _armed() and _latched() is not None
+      and (c_stale2 or {}).get("popped") == [], str(c_stale2))
+
+_treset()
+h.set_hints({"hints": [_TE]}, agent="tr")
+_send(_req(_TU1), 5151)
+h.commit_pops(5151, 200, session_id="S", ends_turn=False)
+_parses, _cm = [], h._client_messages
+h._client_messages = lambda o, g: _parses.append(1) or _cm(o, g)
+_lz_sub = _req(_TU1, _TA1, _TR1, sys=_SUB_SYS)
+_send(_lz_sub, 5152, client_body=json.dumps(_lz_sub).encode())
+_lz_ping = _req(_TU1, _TA1, _TR1)
+_lz_ping["max_tokens"] = 1
+_send(_lz_ping, 5153, client_body=json.dumps(_lz_ping).encode())
+h._client_messages = _cm
+check("subagent and ping requests on a latched route never parse the client body",
+      _parses == [] and _armed() and _latched() is not None, str(_parses))
+
+_treset()
+_lmax = h._LATCHED_MAX
+h._LATCHED_MAX = 2
+for _i, _ag in enumerate(("ev1", "ev2", "tr")):
+    h.set_hints({"hints": [_TE]}, agent=_ag)
+    h.inject(_req(_TU1), agent=_ag, session_id="S", req_id=5160 + _i)
+h._LATCHED_MAX = _lmax
+check("at the latch bound the OLDEST latch is evicted together with its hint",
+      set(h._LATCHED) == {("agent", "ev2", "memctx"), ("agent", "tr", "memctx")}
+      and "ev1" not in h._AGENT_HINTS and _armed(), str(sorted(h._LATCHED)))
+_ev = h.commit_pops(5160, 200, session_id="S", ends_turn=True)
+check("the evicted hint's in-flight reservation pops nothing",
+      (_ev or {}).get("popped") == [] and len(h._LATCHED) == 2, str(_ev))
 _treset()
 
 h.set_hints({"hints": [_TE]}, agent="tr")
