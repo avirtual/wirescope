@@ -5,6 +5,28 @@ Convention: add the new version's entry at the top of the release-history sectio
 One entry per tag; a line per meaningful change; measurements inline where they justify the change.
 Deep rationale lives in the module docstrings and INTEGRATION.md / SUBSCRIBERS.md / WIRESCOPE.md — this file is the "what changed when" index.
 
+## v0.6.88 — 2026-12-12 — `/_hints`: a one-shot can last a whole turn (`pop_at:"turn_end"`)
+
+- **New per-hint field `pop_at`, valid only with `once:true`.** `"first_ok"` (the default) is v1 unchanged: the hint rides one request and pops on its 200. `"turn_end"` rides every main-line request of its turn and pops on the first 200 whose stop_reason is not `tool_use`, the same rule as the receipt's `is_turn`. Requested by clodex: its `memory-context` hint popped on a turn's first request, so when that request ended in `tool_use` the final-text request never saw it. Over 7 days on the clodex lead route, 0 of 2 multi-request hinted turns reached the final request with the hint, and in one the model disowned a fact it had used a request earlier.
+- **The continuation rule:**
+  - The hint latches on its first ride: the session, the settled-boundary index, and a hash of that message.
+  - Each later request then gets one of three outcomes:
+    - **Carried** while the latched message is unchanged.
+    - **Dropped** at a new pure-text user message or a different session.
+    - **Detached** (not carried, not dropped) on side requests and compacted or shorter histories.
+  - Subagents and pings never touch the latch. A `tool_result` message that carries hook or skill text is a continuation, not a new turn.
+  - The hash is taken over the client's bytes as received, so wirescope's own strips don't detach the hint mid-turn.
+  - `HINTS_TURN_MAX_S` (default 3600) caps a latch whose turn never visibly ends.
+  - Replayed over the 40 newest managed-deployment sessions: 1,334 of 1,411 latches popped at turn end. 9 dropped, all at a real new turn. None carried into a later turn.
+- **A stricter rule was replaced before release.** A turn-key equality test failed that replay: 175 of 781 multi-request turns lost the hint mid-turn, only 10 of them at a real new turn.
+- **The one-shot pop now runs after the response meta is parsed** (in `receipts`), so it sees stop_reason. count_tokens requests never reserved a hint and now commit nothing.
+- **Observability:**
+  - `tail_hints` gains `latched`, `dropped_turn_changed` and `detached`.
+  - The commit log notes `kept_tool_use`.
+  - `GET /_hints` shows each latch's `latched_at` and `rides`.
+  - `capabilities.hints.pop_at: true` lets a consumer feature-detect the field. On an older proxy, `pop_at` degrades safely to a single ride.
+- **Placement, selection and cache breakpoints are unchanged.** The hint stays uncached after the deepest marker, so it costs about its size in tokens on each request of the turn. Contract: `hints_contract.md` § pop_at.
+
 ## v0.6.87 — 2026-11-09 — price keys stop at a digit boundary
 
 - **A price key no longer matches a model id that continues with a digit.** `_price_for` picks the longest matching key, so the v0.6.86 `claude-fable-5-2` / `claude-mythos-5-2` rows also claimed the dated 5.0 ids (`claude-fable-5-20260601`). Those ids priced reads at $0.20 instead of $1.00 and picked up 5.2's fast row, which 5.0 doesn't have. Now a minor-version key never claims a dated id of its parent. This is the same rule clodex's `wire/billing.js` uses (reported by clodex while vendoring v0.6.86). Replaying all 29 model ids the managed deployment has priced, old code vs new, at standard and fast speed: none changed. The muse unpriced-catalog warning uses the same rule.
