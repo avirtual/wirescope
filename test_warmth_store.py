@@ -622,6 +622,42 @@ check("opus-5.5 fast row: $8/$40, read $0.40, writes 10/16",
 check("opus-5 fast row unchanged ($10/$50) and standard speed ignores the fast table",
       lp._price_for("claude-opus-5", speed="fast")["in"] == 10.0
       and lp._price_for("claude-opus-5-5", speed="standard")["in"] == 4.0)
+check("opus-5.6 returns its own row: $4/$20, writes 5/8, read $0.20",
+      lp._price_for("claude-opus-5-6") == {"in": 4.0, "out": 20.0,
+                                           "cache_write_5m": 5.0,
+                                           "cache_write_1h": 8.0,
+                                           "cache_read": 0.20})
+check("sonnet-5.6 returns its own row: $2/$10, writes 2.50/4, read $0.10",
+      lp._price_for("claude-sonnet-5-6") == {"in": 2.0, "out": 10.0,
+                                             "cache_write_5m": 2.50,
+                                             "cache_write_1h": 4.0,
+                                             "cache_read": 0.10})
+_U56 = {"input_tokens": 1000, "output_tokens": 2000, "cache_read_input_tokens": 300_000,
+        "cache_creation": {"ephemeral_5m_input_tokens": 40_000,
+                           "ephemeral_1h_input_tokens": 20_000}}
+for _fam in ("opus", "sonnet"):
+    _e55 = lp._billing("messages", model_resolved=f"claude-{_fam}-5-5", usage_final=_U56)["est_usd"]
+    _e56 = lp._billing("messages", model_resolved=f"claude-{_fam}-5-6", usage_final=_U56)["est_usd"]
+    check(f"{_fam}-5.6 estimate equals {_fam}-5.5's to the cent",
+          _e55 is not None and _e56 is not None and round(_e56, 2) == round(_e55, 2))
+check("opus-5.6 fast returns the opus-5.5 fast values ($8/$40, writes 10/16, read $0.40)",
+      lp._price_for("claude-opus-5-6", speed="fast") == {
+          "in": 8.0, "out": 40.0, "cache_write_5m": 10.0,
+          "cache_write_1h": 16.0, "cache_read": 0.40}
+      and lp._price_for("claude-opus-5-6", speed="fast") == lp._price_for("claude-opus-5-5", speed="fast"))
+check("sonnet-5.6 with speed fast falls back to standard rates, like sonnet-5.5",
+      lp._price_for("claude-sonnet-5-6", speed="fast") == lp._price_for("claude-sonnet-5-6")
+      and lp._price_for("claude-sonnet-5-5", speed="fast") == lp._price_for("claude-sonnet-5-5"))
+check("5.6 ids do not resolve to the 5.0 rows (prefix trap)",
+      lp._price_for("claude-opus-5-6") != lp._price_for("claude-opus-5")
+      and lp._price_for("claude-sonnet-5-6") != lp._price_for("claude-sonnet-5")
+      and lp._price_for("claude-opus-5-6", speed="fast") != lp._price_for("claude-opus-5", speed="fast"))
+check("opus-5 and opus-5-5 still resolve to their own rows after the 5.6 rows",
+      lp._price_for("claude-opus-5") == {"in": 5.0, "out": 25.0, "cache_write_5m": 6.25,
+                                         "cache_write_1h": 10.0, "cache_read": 0.50}
+      and lp._price_for("claude-opus-5-5") == {"in": 4.0, "out": 20.0, "cache_write_5m": 5.0,
+                                               "cache_write_1h": 8.0, "cache_read": 0.20}
+      and lp._price_for("claude-sonnet-5")["cache_read"] == 0.20)
 check("unknown model -> None (not a silent default)",
       lp._price_for("claude-zonnet-9") is None)
 
