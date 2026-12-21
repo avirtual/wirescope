@@ -5,6 +5,13 @@ Convention: add the new version's entry at the top of the release-history sectio
 One entry per tag; a line per meaningful change; measurements inline where they justify the change.
 Deep rationale lives in the module docstrings and INTEGRATION.md / SUBSCRIBERS.md / WIRESCOPE.md — this file is the "what changed when" index.
 
+## v0.6.89 — 2026-12-21 — price rows for Opus 5.6 and Sonnet 5.6
+
+- **`claude-opus-5-6` and `claude-sonnet-5-6` get their own `PRICES` rows, at the 5.5 rates.** Opus 5.6 is $4 in / $20 out, writes $5 (5m) / $8 (1h), reads $0.20; its fast row is $8/$40, with the cache columns derived like 5.5's. Sonnet 5.6 is $2 / $10, writes $2.50 / $4, reads $0.10, and has no fast mode. Source: platform.claude.com pricing and models overview, read 2026-12-21.
+- **Without the rows both ids billed on the 5.0 rows, with no warning.** Opus 5.6 came out 1.25x too high on input, output and writes and 2.5x on reads; Sonnet 5.6 came out 2x on reads. `est_usd` is stored at capture time, so 5.6 captures taken before this version keep the wrong figure in session totals, `/_costs` and `/_report` totals.
+- **Consumers that re-declare the table need the same rows:** clodex `wire/billing.js` needs two standard rows and one fast row.
+- **muse's unpriced-catalog check now calls `billing._price_for`** instead of repeating its prefix rule inline. Same answers as before.
+
 ## v0.6.88 — 2026-12-12 — `/_hints`: a one-shot can last a whole turn (`pop_at:"turn_end"`)
 
 - **New per-hint field `pop_at`, valid only with `once:true`.** `"first_ok"` (the default) is v1 unchanged: the hint rides one request and pops on its 200. `"turn_end"` rides every main-line request of its turn and pops on the first 200 whose stop_reason is not `tool_use`, the same rule as the receipt's `is_turn`. Requested by clodex: its `memory-context` hint popped on a turn's first request, so when that request ended in `tool_use` the final-text request never saw it. Over 7 days on the clodex lead route, 0 of 2 multi-request hinted turns reached the final request with the hint, and in one the model disowned a fact it had used a request earlier.
