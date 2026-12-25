@@ -292,7 +292,18 @@ check("detected: bare, wrapped and reworded lines",
           (NUDGE, WRAP, "<note>[Your previous response had no visible output, sorry.]</note>")))
 check("detected: line in a trailing system message",
       t._nudge_seen(tool_req(messages_after=[HOOK, {"role": "system", "content": WRAP}, HOOK]), PATH))
-check("detected: line not in the last block", t._nudge_seen(tool_req(WRAP_BLOCK, text_block("hi")), PATH))
+OTHER_REMINDER = text_block("<system-reminder>\nother\n</system-reminder>\n")
+check("not detected: line followed by the user's next input",
+      not t._nudge_seen(tool_req(WRAP_BLOCK, text_block("hi")), PATH)
+      and not t._nudge_seen(tool_req(WRAP_BLOCK, text_block("hi"), OTHER_REMINDER), PATH))
+check("not detected: line followed by a non-text block",
+      not t._nudge_seen(tool_req(WRAP_BLOCK, TOOL_RESULT), PATH))
+check("not detected: line followed by input between two reminders in one block",
+      not t._nudge_seen(tool_req(WRAP_BLOCK, text_block(OTHER_REMINDER["text"] + "hi\n"
+                                                        + OTHER_REMINDER["text"])), PATH))
+check("detected: line followed only by other reminder blocks",
+      t._nudge_seen(tool_req(WRAP_BLOCK, OTHER_REMINDER), PATH)
+      and t._nudge_seen(tool_req(WRAP_BLOCK, OTHER_REMINDER, OTHER_REMINDER), PATH))
 pad = t._NUDGE_MARK_MAX_CHARS - len(NUDGE)
 check("detection cap is 400 characters inclusive",
       t._nudge_seen(tool_req(text_block("x" * pad + NUDGE)), PATH)
@@ -486,7 +497,8 @@ CASES = [
     ("subagent", None, tool_req(WRAP_BLOCK, system=SUB_SYS), "r-sub"),
     ("off", PRIOR_TOOL, WRAP_TOOL, "r-off"),
 ] + [("unknown_form", PRIOR_TOOL, tool_req(text_block(x)), f"r-form{i}")
-     for i, x in enumerate(UNKNOWN_FORMS.values())]
+     for i, x in enumerate(UNKNOWN_FORMS.values())] + [
+    ("unknown_form", PRIOR_TOOL, tool_req(WRAP_BLOCK, OTHER_REMINDER), "r-reminder")]
 for i, (reason, prior, cand, sid) in enumerate(CASES):
     name = f"case-{i}"
     if prior is not None:
@@ -509,6 +521,20 @@ t.PASSTHROUGH = True
 post(seat("pass"), sess(WRAP_TOOL, "r-pass"))
 t.PASSTHROUGH = False
 check("passthrough counts as off", len(STUB_SEEN) == 1 and forwarded("pass") == {"off": 1}, forwarded("pass"))
+
+ANSWERED = [text_block(DM + "\n"), text_block(WRAP + "\n")]
+NEXT_TURN = req(HIST + [{"role": "user", "content": ANSWERED + [text_block("second turn")]}])
+post(seat("next"), sess(PRIOR_DM, "r-next"))
+post(seat("next"), sess(req(HIST + [{"role": "user", "content": [ANSWERED[0], WRAP_BLOCK]}]), "r-next"))
+check("next-turn flow: first wrapped line swallowed", STUB_SEEN == [], len(STUB_SEEN))
+post(seat("next"), sess(NEXT_TURN, "r-next"))
+check("next-turn flow: input after the answered line is forwarded, not counted",
+      len(STUB_SEEN) == 1 and forwarded("next") is None, (len(STUB_SEEN), forwarded("next")))
+post(seat("next"), sess(req(HIST + [{"role": "user", "content": ANSWERED + [
+    text_block("second turn\n"), WRAP_BLOCK]}]), "r-next"))
+check("next-turn flow: new wrapped line swallowed, 2 swallowed and 0 forwarded",
+      STUB_SEEN == [] and c.get("/_status").json()["proxy"]["nudge_swallowed"].get("next") == 2
+      and forwarded("next") is None, (len(STUB_SEEN), forwarded("next")))
 
 TOOLS = [{"name": "Bash", "description": "run", "input_schema": {"type": "object"}}]
 QUIET = {

@@ -3714,6 +3714,8 @@ NUDGE_TEXT = ("[Your previous response had no visible output. Please continue "
               "and produce a user-visible response.]")
 _NUDGE_WRAPPED = re.compile(r"<system-reminder>\s*" + re.escape(NUDGE_TEXT)
                             + r"\s*</system-reminder>")
+_REMINDER_ONLY = re.compile(r"(?:<system-reminder>(?:(?!</system-reminder>).)*"
+                            r"</system-reminder>\s*)+", re.S)
 _NUDGE_MARK = "[Your previous response had no visible output"
 _NUDGE_MARK_MAX_CHARS = 400
 _NUDGE_SWALLOWED = collections.Counter()
@@ -3803,13 +3805,31 @@ def _nudge_swallow_decision(pre, session_id):
     return {"tail": pre["tail"]}
 
 
-def _nudge_has_mark(msg):
+def _nudge_content_blocks(msg):
     c = msg.get("content") if isinstance(msg, dict) else None
-    texts = [c] if isinstance(c, str) else [
-        b.get("text") for b in (c if isinstance(c, list) else [])
-        if isinstance(b, dict) and b.get("type") == "text"]
-    return any(isinstance(x, str) and len(x) <= _NUDGE_MARK_MAX_CHARS and _NUDGE_MARK in x
-               for x in texts)
+    if isinstance(c, str):
+        return [{"type": "text", "text": c}]
+    return c if isinstance(c, list) else []
+
+
+def _nudge_block_text(block):
+    if isinstance(block, dict) and block.get("type") == "text" and isinstance(block.get("text"), str):
+        return block["text"]
+    return None
+
+
+def _nudge_marked(text):
+    return text is not None and len(text) <= _NUDGE_MARK_MAX_CHARS and _NUDGE_MARK in text
+
+
+def _nudge_unanswered(msg):
+    for block in reversed(_nudge_content_blocks(msg)):
+        text = _nudge_block_text(block)
+        if _nudge_marked(text):
+            return True
+        if text is None or _NUDGE_MARK in text or not _REMINDER_ONLY.fullmatch(text.strip()):
+            return False
+    return False
 
 
 def _nudge_seen(obj, path):
@@ -3819,10 +3839,11 @@ def _nudge_seen(obj, path):
     if not isinstance(msgs, list):
         return False
     head = _nudge_drop_trailing_system(msgs)
-    tail = msgs[len(head):]
-    if head and isinstance(head[-1], dict) and head[-1].get("role") == "user":
-        tail = [head[-1]] + tail
-    return any(_nudge_has_mark(m) for m in tail)
+    if (head and isinstance(head[-1], dict) and head[-1].get("role") == "user"
+            and _nudge_unanswered(head[-1])):
+        return True
+    return any(_nudge_marked(_nudge_block_text(b))
+               for m in msgs[len(head):] for b in _nudge_content_blocks(m))
 
 
 def _nudge_forward_reason(pre, session_id, *, routed, subagent, streamed):
