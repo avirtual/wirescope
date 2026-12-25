@@ -235,6 +235,79 @@ check("trailing system after a user message without NUDGE: no candidate",
 check("trailing system, non-stream: forwarded",
       decide(SS_PRIOR, {**SS_NUDGE, "stream": False}) is None)
 
+WRAP = f"<system-reminder>\n{NUDGE}\n</system-reminder>"
+WRAP_BLOCK = {"type": "text", "text": WRAP}
+
+
+def tool_req(*tail, messages_after=(), **kw):
+    return req(HIST + [{"role": "assistant", "content": [TOOL_USE]},
+                       {"role": "user", "content": [TOOL_RESULT, *tail]}, *messages_after], **kw)
+
+
+def text_block(text):
+    return {"type": "text", "text": text}
+
+
+print("[wrapped form]")
+WRAP_TOOL = tool_req(WRAP_BLOCK)
+check("wrapped after a tool_result: swallowed", decide(PRIOR_TOOL, WRAP_TOOL) == {"tail": "tool_result"})
+check("wrapped with cache_control: swallowed",
+      decide(PRIOR_TOOL, tool_req({**WRAP_BLOCK, "cache_control": CC})) == {"tail": "tool_result"})
+check("wrapped bundled after text ending in a newline: swallowed",
+      decide(PRIOR_DM, req(HIST + [{"role": "user", "content": [text_block(DM + "\n"), WRAP_BLOCK]}]))
+      == {"tail": "bundled"})
+check("wrapped as its own user message, string: swallowed",
+      decide(PRIOR_DM, req(PRIOR_DM["messages"] + [{"role": "user", "content": WRAP}])) == {"tail": "bare"})
+check("wrapped as its own user message, list: swallowed",
+      decide(PRIOR_DM, req(PRIOR_DM["messages"] + [{"role": "user", "content": [WRAP_BLOCK]}]))
+      == {"tail": "bare"})
+check("wrapped with a trailing system message: swallowed",
+      decide(PRIOR_TOOL, tool_req(WRAP_BLOCK, messages_after=[HOOK])) == {"tail": "tool_result"})
+check("wrapped without inner newlines: swallowed",
+      decide(PRIOR_TOOL, tool_req(text_block(WRAP.replace("\n", "")))) == {"tail": "tool_result"})
+UNKNOWN_FORMS = {
+    "extra text inside the tags": WRAP.replace(NUDGE, NUDGE + " Also: hi."),
+    "text after the closing tag": WRAP + "\nhi",
+    "text before the opening tag": "hi\n" + WRAP,
+    "two reminders in one block": WRAP + "\n" + WRAP,
+    "a second, different reminder in the block": WRAP + "\n<system-reminder>\nother\n</system-reminder>",
+    "unclosed tag": WRAP.replace("</system-reminder>", ""),
+}
+for label, text in UNKNOWN_FORMS.items():
+    check(f"wrapped, {label}: forwarded", decide(PRIOR_TOOL, tool_req(text_block(text))) is None)
+check("wrapped, previous request differs: forwarded", decide(PRIOR_DM, WRAP_TOOL) is None)
+check("wrapped, no previous request: forwarded", decide(None, WRAP_TOOL) is None)
+check("wrapped, not streamed: forwarded", decide(PRIOR_TOOL, {**WRAP_TOOL, "stream": False}) is None)
+check("wrapped, unrouted: forwarded", decide(PRIOR_TOOL, WRAP_TOOL, routed=False) is None)
+check("wrapped, preceding text without a newline: forwarded",
+      decide(PRIOR_DM, req(HIST + [{"role": "user", "content": [text_block(DM), WRAP_BLOCK]}])) is None)
+decide(PRIOR_TOOL, WRAP_TOOL)
+check("wrapped, repeat after a swallow: forwarded",
+      t._nudge_swallow_decision(t._nudge_pre(WRAP_TOOL, PATH, True), SID) is None)
+
+print("[detection]")
+LONG_QUOTE = "x" * 400 + NUDGE
+check("detected: bare, wrapped and reworded lines",
+      all(t._nudge_seen(tool_req(text_block(x)), PATH) for x in
+          (NUDGE, WRAP, "<note>[Your previous response had no visible output, sorry.]</note>")))
+check("detected: line in a trailing system message",
+      t._nudge_seen(tool_req(messages_after=[HOOK, {"role": "system", "content": WRAP}, HOOK]), PATH))
+check("detected: line not in the last block", t._nudge_seen(tool_req(WRAP_BLOCK, text_block("hi")), PATH))
+pad = t._NUDGE_MARK_MAX_CHARS - len(NUDGE)
+check("detection cap is 400 characters inclusive",
+      t._nudge_seen(tool_req(text_block("x" * pad + NUDGE)), PATH)
+      and not t._nudge_seen(tool_req(text_block("x" * (pad + 1) + NUDGE)), PATH))
+check("not detected: line only in an earlier message",
+      not t._nudge_seen(req(WRAP_TOOL["messages"] + [{"role": "assistant", "content": "ok"},
+                                                     {"role": "user", "content": "next"}]), PATH))
+check("not detected: line quoted by a trailing assistant message or a tool_result",
+      not t._nudge_seen(req(HIST + [{"role": "assistant", "content": NUDGE}]), PATH)
+      and not t._nudge_seen(req(HIST + [{"role": "user", "content": [{**TOOL_RESULT, "content": NUDGE}]}]), PATH))
+check("not detected: count_tokens, malformed bodies",
+      not any(t._nudge_seen(b, p) for b, p in (
+          (WRAP_TOOL, "/v1/messages/count_tokens"), (None, PATH), ([], PATH), ({"messages": "x"}, PATH),
+          ({"messages": [None]}, PATH), ({"messages": [{"role": "user", "content": [None, {"type": "text"}]}]}, PATH))))
+
 print("[flag]")
 check("default mode is routed", t.SWALLOW_EMPTY_NUDGE == "routed", t.SWALLOW_EMPTY_NUDGE)
 check("routed + unrouted request: forwarded", decide(PRIOR_TOOL, NUDGE_TOOL, routed=False) is None)
@@ -364,6 +437,111 @@ post(ROUTE, NUDGE_TOOL)
 check("nudge with a tail hint set: swallowed (match is on the pre-transform body)",
       STUB_SEEN == [], len(STUB_SEEN))
 hints_mod.clear_hints(agent="seat-a")
+
+print("[server: wrapped form and forward counter]")
+
+
+def sess(b, sid):
+    if sid is None:
+        return {k: v for k, v in b.items() if k != "metadata"}
+    return {**b, "metadata": {"user_id": json.dumps({"device_id": "dev", "account_uuid": "acct",
+                                                     "session_id": sid})}}
+
+
+def forwarded(agent):
+    return c.get("/_status").json()["proxy"]["nudge_forwarded"].get(agent)
+
+
+def records(agent):
+    out = [json.loads(p.read_text()) for p in writer_mod.Path(LOG_DIR).rglob("*.request.json")]
+    return sorted((x for x in out if x["agent"] == agent), key=lambda x: x["seq"])
+
+
+def seat(name):
+    return f"/agent/{name}/anthropic/v1/messages?beta=true"
+
+
+check("/_identity capabilities.nudge_forwarded", ident["capabilities"].get("nudge_forwarded") is True)
+
+post(seat("w-ok"), sess(PRIOR_TOOL, "w-ok"))
+r = post(seat("w-ok"), sess(WRAP_TOOL, "w-ok"))
+_, wmsg = parse_sse(r.content)
+check("wrapped line: answered locally, upstream NOT called",
+      STUB_SEEN == [] and wmsg["content"] == [] and wmsg["id"].startswith("msg_nudgeswallow_"), wmsg)
+check("wrapped line: counted as swallowed, not as forwarded",
+      c.get("/_status").json()["proxy"]["nudge_swallowed"].get("w-ok") == 1 and forwarded("w-ok") is None
+      and all("nudge_forwarded" not in x for x in records("w-ok")))
+post(seat("w-ok"), sess(WRAP_TOOL, "w-ok"))
+check("reason repeat", len(STUB_SEEN) == 1 and forwarded("w-ok") == {"repeat": 1}, forwarded("w-ok"))
+post(seat("w-ok"), sess(WRAP_TOOL, "w-ok"))
+check("after the forwarded repeat the reason is differs",
+      forwarded("w-ok") == {"repeat": 1, "differs": 1}, forwarded("w-ok"))
+
+SUB_SYS = "You are an agent for Claude Code."
+CASES = [
+    ("not_streamed", PRIOR_TOOL, {**WRAP_TOOL, "stream": False}, "r-stream"),
+    ("no_session", None, WRAP_TOOL, None),
+    ("no_prior", None, WRAP_TOOL, "r-noprior"),
+    ("differs", PRIOR_DM, WRAP_TOOL, "r-differs"),
+    ("subagent", None, tool_req(WRAP_BLOCK, system=SUB_SYS), "r-sub"),
+    ("off", PRIOR_TOOL, WRAP_TOOL, "r-off"),
+] + [("unknown_form", PRIOR_TOOL, tool_req(text_block(x)), f"r-form{i}")
+     for i, x in enumerate(UNKNOWN_FORMS.values())]
+for i, (reason, prior, cand, sid) in enumerate(CASES):
+    name = f"case-{i}"
+    if prior is not None:
+        post(seat(name), sess(prior, sid))
+    t.SWALLOW_EMPTY_NUDGE = "off" if reason == "off" else "routed"
+    post(seat(name), sess(cand, sid))
+    t.SWALLOW_EMPTY_NUDGE = "routed"
+    recs = records(name)
+    check(f"reason {reason} (case {i}): forwarded, counted once, on the capture record",
+          len(STUB_SEEN) == 1 and forwarded(name) == {reason: 1}
+          and recs[-1].get("nudge_forwarded") == {"reason": reason} and "body" in recs[-1]
+          and all("nudge_forwarded" not in x for x in recs[:-1]),
+          (len(STUB_SEEN), forwarded(name), [x.get("nudge_forwarded") for x in recs]))
+
+before = (forwarded("ext") or {}).get("unrouted", 0)
+post("/v1/messages?beta=true", sess(WRAP_TOOL, "r-unrouted"))
+check("reason unrouted", len(STUB_SEEN) == 1 and forwarded("ext") == {"unrouted": before + 1}, forwarded("ext"))
+
+t.PASSTHROUGH = True
+post(seat("pass"), sess(WRAP_TOOL, "r-pass"))
+t.PASSTHROUGH = False
+check("passthrough counts as off", len(STUB_SEEN) == 1 and forwarded("pass") == {"off": 1}, forwarded("pass"))
+
+TOOLS = [{"name": "Bash", "description": "run", "input_schema": {"type": "object"}}]
+QUIET = {
+    "keep-warm ping carrying the line": (seat("quiet"), {**WRAP_TOOL, "tools": TOOLS, "max_tokens": 1}, hdrs),
+    "side call carrying the line": (seat("quiet"), WRAP_TOOL,
+                                    {**hdrs, "x-claude-code-request-class": "auxiliary"}),
+    "count_tokens carrying the line": ("/agent/quiet/anthropic/v1/messages/count_tokens", WRAP_TOOL, hdrs),
+    "long message quoting the line": (seat("quiet"), tool_req(text_block(LONG_QUOTE)), hdrs),
+    "later request with the line only in history": (
+        seat("quiet"), req(WRAP_TOOL["messages"] + [{"role": "assistant", "content": "ok"},
+                                                    {"role": "user", "content": "next"}]), hdrs),
+}
+for label, (path, body, h) in QUIET.items():
+    post(path, sess(body, "r-quiet"), h)
+    check(f"{label}: forwarded, not counted",
+          len(STUB_SEEN) == 1 and forwarded("quiet") is None
+          and "nudge_forwarded" not in records("quiet")[-1], (len(STUB_SEEN), forwarded("quiet")))
+
+
+def boom(*a, **k):
+    raise RuntimeError("synthetic")
+
+
+post(seat("fail"), sess(WRAP_TOOL, "r-fail"))
+good = STUB_SEEN[0]["body"]
+for fn in ("_nudge_seen", "_nudge_forward_reason", "_nudge_count_forwarded"):
+    orig = getattr(t, fn)
+    setattr(t, fn, boom)
+    r = post(seat("fail"), sess(WRAP_TOOL, "r-fail"))
+    setattr(t, fn, orig)
+    check(f"{fn} raising: forwarded with identical bytes",
+          r.status_code == 200 and len(STUB_SEEN) == 1 and STUB_SEEN[0]["body"] == good
+          and forwarded("fail") == {"no_prior": 1}, (r.status_code, len(STUB_SEEN), forwarded("fail")))
 
 if FAILS:
     print(f"\n{len(FAILS)} FAILED: {FAILS}")
