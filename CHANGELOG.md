@@ -5,6 +5,13 @@ Convention: add the new version's entry at the top of the release-history sectio
 One entry per tag; a line per meaningful change; measurements inline where they justify the change.
 Deep rationale lives in the module docstrings and INTEGRATION.md / SUBSCRIBERS.md / WIRESCOPE.md — this file is the "what changed when" index.
 
+## v0.6.90 — 2026-12-26 — the "no visible output" line is answered locally again
+
+- **Empty-reply nudge works with current Claude Code.** Since CLI 2.1.331 the line `[Your previous response had no visible output. …]` arrives inside `<system-reminder>` tags, so `SWALLOW_EMPTY_NUDGE` stopped matching and every such request went upstream. The proxy now accepts the line bare or alone inside the tags. The other conditions are unchanged: the rest of the request must equal the session's previous main-line request, `stream: true` only, once per request.
+  - Measured on one deployment over 7 days: 368 such lines, all in the new form, $11.72 (`est_usd`) and 41.8M cache-read tokens for the replies.
+  - Checked with CLI 2.1.358 against a local fake upstream: 12 of 12 lines answered locally, and each turn ended after one.
+- **Forwarded lines are counted, with the reason.** `/_status` `proxy.nudge_forwarded` is `{agent: {reason: count}}`, the request capture record carries `nudge_forwarded: {"reason": …}`, and one log line is printed. If the CLI changes the line again, it shows up as `unknown_form`. Reasons are listed in INTEGRATION.md. Feature-detect with `/_identity` `capabilities.nudge_forwarded`.
+
 ## v0.6.89 — 2026-12-21 — price rows for Opus 5.6 and Sonnet 5.6
 
 - **`claude-opus-5-6` and `claude-sonnet-5-6` get their own `PRICES` rows, at the 5.5 rates.** Opus 5.6 is $4 in / $20 out, writes $5 (5m) / $8 (1h), reads $0.20; its fast row is $8/$40, with the cache columns derived like 5.5's. Sonnet 5.6 is $2 / $10, writes $2.50 / $4, reads $0.10, and has no fast mode. Source: platform.claude.com pricing and models overview, read 2026-12-21.
