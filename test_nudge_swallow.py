@@ -301,9 +301,13 @@ check("not detected: line followed by a non-text block",
 check("not detected: line followed by input between two reminders in one block",
       not t._nudge_seen(tool_req(WRAP_BLOCK, text_block(OTHER_REMINDER["text"] + "hi\n"
                                                         + OTHER_REMINDER["text"])), PATH))
-check("detected: line followed only by other reminder blocks",
-      t._nudge_seen(tool_req(WRAP_BLOCK, OTHER_REMINDER), PATH)
-      and t._nudge_seen(tool_req(WRAP_BLOCK, OTHER_REMINDER, OTHER_REMINDER), PATH))
+CHANGED_FORM = text_block(WRAP.replace("Please", "Now"))
+check("not detected: exact line followed only by other reminder blocks",
+      not t._nudge_seen(tool_req(WRAP_BLOCK, OTHER_REMINDER), PATH)
+      and not t._nudge_seen(tool_req(WRAP_BLOCK, OTHER_REMINDER, OTHER_REMINDER), PATH))
+check("detected: changed form followed only by other reminder blocks",
+      t._nudge_seen(tool_req(CHANGED_FORM, OTHER_REMINDER), PATH)
+      and t._nudge_seen(tool_req(CHANGED_FORM, OTHER_REMINDER, OTHER_REMINDER), PATH))
 pad = t._NUDGE_MARK_MAX_CHARS - len(NUDGE)
 check("detection cap is 400 characters inclusive",
       t._nudge_seen(tool_req(text_block("x" * pad + NUDGE)), PATH)
@@ -498,7 +502,7 @@ CASES = [
     ("off", PRIOR_TOOL, WRAP_TOOL, "r-off"),
 ] + [("unknown_form", PRIOR_TOOL, tool_req(text_block(x)), f"r-form{i}")
      for i, x in enumerate(UNKNOWN_FORMS.values())] + [
-    ("unknown_form", PRIOR_TOOL, tool_req(WRAP_BLOCK, OTHER_REMINDER), "r-reminder")]
+    ("unknown_form", PRIOR_TOOL, tool_req(CHANGED_FORM, OTHER_REMINDER), "r-reminder")]
 for i, (reason, prior, cand, sid) in enumerate(CASES):
     name = f"case-{i}"
     if prior is not None:
@@ -507,9 +511,10 @@ for i, (reason, prior, cand, sid) in enumerate(CASES):
     post(seat(name), sess(cand, sid))
     t.SWALLOW_EMPTY_NUDGE = "routed"
     recs = records(name)
+    line = "kept" if reason in ("subagent", "off", "unknown_form") else "removed"
     check(f"reason {reason} (case {i}): forwarded, counted once, on the capture record",
           len(STUB_SEEN) == 1 and forwarded(name) == {reason: 1}
-          and recs[-1].get("nudge_forwarded") == {"reason": reason} and "body" in recs[-1]
+          and recs[-1].get("nudge_forwarded") == {"reason": reason, "line": line} and "body" in recs[-1]
           and all("nudge_forwarded" not in x for x in recs[:-1]),
           (len(STUB_SEEN), forwarded(name), [x.get("nudge_forwarded") for x in recs]))
 
