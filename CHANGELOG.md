@@ -5,6 +5,16 @@ Convention: add the new version's entry at the top of the release-history sectio
 One entry per tag; a line per meaningful change; measurements inline where they justify the change.
 Deep rationale lives in the module docstrings and INTEGRATION.md / SUBSCRIBERS.md / WIRESCOPE.md — this file is the "what changed when" index.
 
+## v0.6.92 — 2026-12-26 — the model never gets Claude Code's "no visible output" line
+
+- **The line is removed from every forwarded main-line request, live or in history.** v0.6.91 kept it in three cases: a seat resumed after an empty turn (the only one seen live: 3 lines carried in 116 requests), new input that arrives inside `<system-reminder>` tags (a background-task notice, Stop hook feedback), and turns a person started. Only a text block of a user message that is exactly the line goes; quoted copies, tool results, assistant text and `system` messages are never touched. Requested by clodex.
+- **A line in last position that isn't answered locally is removed and the rest is forwarded,** because the request can hold input the model has not seen. How a resend is recognised and answered locally is unchanged. With `SWALLOW_EMPTY_NUDGE` off for a request, a line in last position stays.
+- **`WIRESCOPE_MACHINE_INPUT_RE` is no longer read** and can be dropped from the environment. `/_identity` `capabilities.strip_answered_nudge` is now `{mode}`, without `pattern`.
+- **Changed fields:** `nudge_forwarded` on the request capture record gains `line` (`removed` or `kept`). `/_status` `proxy.nudge_history` and `strip_answered_nudge` on the capture record lose `not_eligible`. An exact line followed by a reminder block no longer counts as `unknown_form`.
+- **Limits:** a changed form of the line is forwarded, and counted as `unknown_form` when it is last. A line alone in its message is forwarded and counted as `refused`. A person who sends exactly that line can't be told apart from Claude Code. Subagents, side calls and `count_tokens` are unchanged.
+- **Upgrading rewrites part of the cache once** for each live session whose history still carries such a line.
+- Checked with Claude Code 2.1.358 against a scripted upstream, 12 cases (resume, proxy restart, both together, tool loop, tool search, thinking, Stop hook, no known previous request): the line never reached upstream, every message arrived once, and each history extended the previous one.
+
 ## v0.6.91 — 2026-12-26 — an answered "no visible output" line leaves the forwarded history
 
 - **The line no longer stays in the history after the proxy answered it.** Claude Code drops the empty answer but keeps the line, and puts the next input after it in the same user message, so every later request carried it. The proxy now removes that text block from the forwarded request when a later input in the same message follows it and everything the user side said in the empty turn was machine input. Requested by clodex.
