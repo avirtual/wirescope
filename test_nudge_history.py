@@ -53,8 +53,10 @@ threading.Thread(target=_srv.serve_forever, daemon=True).start()
 LOG_DIR = tempfile.mkdtemp(prefix="nudgehist-logs-")
 os.environ["LOG_DIR"] = LOG_DIR
 os.environ["WARMTH_DB"] = os.path.join(tempfile.mkdtemp(prefix="nudgehist-db-"), "w.sqlite")
-for _k in ("WIRESCOPE_MACHINE_INPUT_RE", "SWALLOW_EMPTY_NUDGE", "STRIP_ANSWERED_NUDGE", "WIRESCOPE_PASSTHROUGH"):
+for _k in ("SWALLOW_EMPTY_NUDGE", "STRIP_ANSWERED_NUDGE", "WIRESCOPE_PASSTHROUGH"):
     os.environ.pop(_k, None)
+if "--forward" not in sys.argv:
+    os.environ.pop("WIRESCOPE_MACHINE_INPUT_RE", None)
 
 import logproxy as lp  # noqa: E402
 from proxylab import core as core_mod  # noqa: E402
