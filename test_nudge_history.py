@@ -195,12 +195,12 @@ RESUME = [user(BOT_A, L), FILLER]
 
 print("[provenance]")
 QUOTES = [user(HUMAN), asst(tx("Working.")),
-          user(tx("quoted: " + WRAP + "what is this?")), asst(tool_use(1), tx(WRAP)),
-          user(tool_result(1, WRAP)), asst(tool_use(2)), user(tool_result(2, [tx(WRAP)])),
-          {"role": "system", "content": WRAP}, {"role": "system", "content": [L]},
+          user(HUMAN, tx("quoted: " + WRAP + "what is this?")), asst(tx(WRAP), tool_use(1)),
+          user(tool_result(1, WRAP), HUMAN), asst(tool_use(2)), user(tool_result(2, [tx("out"), tx(WRAP)]), HUMAN),
+          {"role": "system", "content": WRAP}, {"role": "system", "content": [tx("hook"), L]},
           {"role": "assistant", "content": NUDGE},
-          user(tx(WRAP + "hi")), user(tx("hi " + NUDGE)), user(tx(WRAP + WRAP)),
-          user(tx(WRAP.replace("Please", "Now")))]
+          user(HUMAN, tx(WRAP + "hi")), user(HUMAN, tx("hi " + NUDGE)), user(HUMAN, tx(WRAP + WRAP)),
+          user(HUMAN, tx(WRAP.replace("Please", "Now")))]
 FIRST = QUOTES + [user(BOT_A, L, BOT_B)]
 SECOND = FIRST[:-1] + [user(BOT_A, L, tx(BOT_B["text"])), asst(tx("Handled.")), user(tx("next question"))]
 fwd1 = send("accept", FIRST)
@@ -327,10 +327,10 @@ for i, (label, msg) in enumerate(ALONE.items()):
         logged = [x for x in buf.getvalue().splitlines() if x.startswith(("[nudge-strip]", "[nudge-forward]"))]
         counted = (status(name) == {"removed": 0, "refused": 1} and forwarded(name) is None if where == "history"
                    else forwarded(name) == {"no_prior": 1}
-                   and record(name)["nudge_forwarded"] == {"reason": "no_prior", "line": "kept"})
+                   and record(name).get("nudge_forwarded") == {"reason": "no_prior", "line": "kept"})
         check(f"{label} in {where}: forwarded unchanged, counted, on the record",
               out == json.dumps(b).encode() and counted
-              and record(name)["strip_answered_nudge"] == {"refused": n},
+              and record(name).get("strip_answered_nudge") == {"refused": n},
               (status(name), forwarded(name), record(name).get("strip_answered_nudge")))
         lines_new = 2 if (label, where) == ("[L, L]", "trailing") else 1
         check(f"{label} in {where}: {lines_new} log lines", len(logged) == lines_new, logged)
