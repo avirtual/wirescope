@@ -5,6 +5,16 @@ Convention: add the new version's entry at the top of the release-history sectio
 One entry per tag; a line per meaningful change; measurements inline where they justify the change.
 Deep rationale lives in the module docstrings and INTEGRATION.md / SUBSCRIBERS.md / WIRESCOPE.md — this file is the "what changed when" index.
 
+## v0.6.91 — 2026-12-26 — an answered "no visible output" line leaves the forwarded history
+
+- **The line no longer stays in the history after the proxy answered it.** Claude Code drops the empty answer but keeps the line, and puts the next input after it in the same user message, so every later request carried it. The proxy now removes that text block from the forwarded request when a later input in the same message follows it and everything the user side said in the empty turn was machine input. Requested by clodex.
+  - Measured on one deployment in the 12.6 hours after v0.6.90 went live: 63 such lines, carried in 877 forwarded requests.
+  - The decision is read from each request alone, so it is the same after a restart. A `cache_control` on a removed block moves to a neighbour.
+  - Checked with CLI 2.1.358 against a local fake upstream: in six cases with a pattern set, every line of a machine turn was removed and the human turn's line stayed.
+- **It needs `WIRESCOPE_MACHINE_INPUT_RE`,** a regex you supply that recognises your machine input. There is no default: unset or invalid, nothing is removed. `STRIP_ANSWERED_NUDGE` is `routed` (default), `all` or `off`.
+- **Setting or changing the pattern rewrites part of the cache once** for each live session that carries such a line.
+- **New fields:** `/_identity` `capabilities.strip_answered_nudge` (`{mode, pattern}`), `/_status` `proxy.nudge_history` (`{agent: {removed, not_eligible, refused}}`), and `strip_answered_nudge` on the request capture record. Details are in INTEGRATION.md.
+
 ## v0.6.90 — 2026-12-26 — the "no visible output" line is answered locally again
 
 - **Empty-reply nudge works with current Claude Code.** Since CLI 2.1.331 the line `[Your previous response had no visible output. …]` arrives inside `<system-reminder>` tags, so `SWALLOW_EMPTY_NUDGE` stopped matching and every such request went upstream. The proxy now accepts the line bare or alone inside the tags. The other conditions are unchanged: the rest of the request must equal the session's previous main-line request, `stream: true` only, once per request.
