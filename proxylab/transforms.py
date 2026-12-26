@@ -3729,6 +3729,7 @@ STRIP_ANSWERED_NUDGE = ("routed" if _strip_nudge_env in ("1", "yes", "on", "true
                         else "off")
 _NUDGE_HISTORY = {}
 _MACHINE_INPUT_MAX_CHARS = 200
+_TOOL_LOADED = "Tool loaded."
 _INPUT_WRAPPERS = re.compile(r"(?:\s|<pasted_content\b[^>]*>"
                              r"|The user sent a new message while you were working:)*")
 
@@ -3912,12 +3913,22 @@ def _nudge_is_machine_input(text):
     return MACHINE_INPUT_RE.match(text[start:start + _MACHINE_INPUT_MAX_CHARS]) is not None
 
 
-def _nudge_block_kind(block):
+def _nudge_is_tool_search_result(block):
+    if not isinstance(block, dict) or block.get("type") != "tool_result":
+        return False
+    c = block.get("content")
+    return isinstance(c, list) and bool(c) and all(
+        isinstance(b, dict) and b.get("type") == "tool_reference" for b in c)
+
+
+def _nudge_block_kind(block, previous):
     text = _nudge_block_text(block)
     if text is None:
         return "neutral"
     if _NUDGE_MARK in text and _nudge_is_line(text):
         return "line"
+    if text.strip() == _TOOL_LOADED and _nudge_is_tool_search_result(previous):
+        return "neutral"
     return "neutral" if _REMINDER_ONLY.fullmatch(text.strip()) else "input"
 
 
@@ -3933,7 +3944,7 @@ def _nudge_classify_lines(msgs):
             continue
         if role != "user":
             continue
-        kinds = [_nudge_block_kind(b) for b in blocks]
+        kinds = [_nudge_block_kind(b, p) for p, b in zip([None, *blocks], blocks)]
         last_input = max((j for j, k in enumerate(kinds) if k == "input"), default=-1)
         for j, kind in enumerate(kinds):
             if kind == "input":

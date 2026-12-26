@@ -301,6 +301,30 @@ check("the previous line bounds the walk",
 check("no input since the previous line keeps the second",
       strip([user(BOT_A, L, L, BOT_B)]) == ([user(BOT_A, L, BOT_B)], {"removed": 1, "not_eligible": 1}))
 
+print("[tool search]")
+REF = {"type": "tool_reference", "tool_name": "SyntheticTool"}
+FOUND = tool_result(1, [REF, REF])
+SEARCH = [user(BOT_A), asst(tool_use(1))]
+for text in ("Tool loaded.", "Tool loaded.\n"):
+    LOADED = tx(text)
+    check(f"{text!r} after a tool search is neutral and survives",
+          removes(SEARCH + [user(FOUND, LOADED, L, BOT_B)], SEARCH + [user(FOUND, LOADED, BOT_B)])
+          and removes(SEARCH + [user(FOUND, LOADED), asst(tool_use(2)), user(tool_result(2), L, BOT_B)],
+                      SEARCH + [user(FOUND, LOADED), asst(tool_use(2)), user(tool_result(2), BOT_B)]))
+    for label, content in (("text", "ok"), ("empty list", []), ("mixed list", [REF, tx("x")]),
+                           ("text block list", [tx("x")])):
+        check(f"{text!r} after a tool_result with {label} content is input",
+              keeps(SEARCH + [user(tool_result(1, content), LOADED, L, BOT_B)], {"not_eligible": 1}))
+    check(f"{text!r} as the first block of a message is input",
+          keeps([user(BOT_A), user(LOADED, L, BOT_B)], {"not_eligible": 1})
+          and keeps(SEARCH + [user(FOUND), user(LOADED, L, BOT_B)], {"not_eligible": 1}))
+    check(f"{text!r} not directly after the tool search result is input",
+          keeps(SEARCH + [user(FOUND, REM, LOADED, L, BOT_B)], {"not_eligible": 1}))
+    check(f"{text!r} from a tool search doesn't answer the line",
+          keeps([user(BOT_A, L, FOUND, LOADED)], {"left": 1}))
+check("other text after a tool search is input",
+      keeps(SEARCH + [user(FOUND, tx("Tool loaded. Thanks"), L, BOT_B)], {"not_eligible": 1}))
+
 print("[structure]")
 check("line as its own user message, string and list, is unchanged",
       keeps([user(BOT_A), {"role": "user", "content": WRAP}, user(BOT_B)], {"left": 1})
