@@ -5,6 +5,14 @@ Convention: add the new version's entry at the top of the release-history sectio
 One entry per tag; a line per meaningful change; measurements inline where they justify the change.
 Deep rationale lives in the module docstrings and INTEGRATION.md / SUBSCRIBERS.md / WIRESCOPE.md — this file is the "what changed when" index.
 
+## v0.6.93 — 2027-01-02 — account files are no longer parsed whole on every status poll
+
+- **The proxy stops growing to several GB and stalling when `.claude.json` files are large.** To find which account each credential store belongs to, it parsed every store's whole `.claude.json` twice per `/_status` call, and again on main-line requests. Claude Code keeps its `projects` table in the same file, so the file can reach tens of MB. The account is now cached per file until the file's mtime, size or inode changes, and a changed file is read in 1 MB chunks up to the account.
+  - Measured on one deployment with four registered stores of 15 to 43 MB and a `/_status` poll every 5 s: resident memory around 4.4 GB, nearly all of it freed blocks that macOS keeps for the process, and the event loop blocked 28% of the time, 0.57 to 1.57 s per poll.
+  - The same files and call pattern in a separate process: 3,481 MB and about 1.6 s per poll before; 52 MB, 41 ms for the first poll and 0.2 ms after that now.
+- **Answers are the same, and a re-login or logout is still seen on the next call.** One exception: an indented file with an intact account but broken JSON elsewhere now returns that account, where it used to return none.
+- **Limit:** a file that isn't indented by two spaces, or has no account in it, is still parsed whole once each time it changes.
+
 ## v0.6.92 — 2026-12-26 — the model never gets Claude Code's "no visible output" line
 
 - **The line is removed from every forwarded main-line request, live or in history.** v0.6.91 kept it in three cases: a seat resumed after an empty turn (the only one seen live: 3 lines carried in 116 requests), new input that arrives inside `<system-reminder>` tags (a background-task notice, Stop hook feedback), and turns a person started. Only a text block of a user message that is exactly the line goes; quoted copies, tool results, assistant text and `system` messages are never touched. Requested by clodex.
