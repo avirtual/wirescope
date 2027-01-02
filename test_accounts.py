@@ -23,6 +23,7 @@ import os
 import sys
 import tempfile
 import time
+import tracemalloc
 
 os.environ["LOG_DIR"] = tempfile.mkdtemp(prefix="accounts-logs-")
 os.environ["WARMTH_DB"] = os.path.join(tempfile.mkdtemp(prefix="accounts-db-"), "w.sqlite")
@@ -135,6 +136,150 @@ shutil.rmtree(A)
 acc._reset_for_tests()
 n = acc.load()
 check("a vanished dir is dropped on load, not restored", n == 0 and acc.stores()[0]["default"] and len(acc.stores()) == 1, n)
+
+print("\n[account_of: same answer as a full parse, without one]")
+OA = {"accountUuid": "acct-r", "emailAddress": "r@example.com", "organizationUuid": "org-r",
+      "displayName": "Zoë 東京", "nested": {"roles": [{"k": "}"}]}}
+OA_T = ("acct-r", "r@example.com", "org-r")
+NONE_T = (None, None, None)
+ROWS = {f"/p/{i}": {"hasTrustDialogAccepted": True, "note": "東"} for i in range(50)}
+
+
+def _write(d, text):
+    with open(os.path.join(d, ".claude.json"), "w", encoding="utf-8") as f:
+        f.write(text)
+    return d
+
+
+def _fresh(text):
+    return _write(tempfile.mkdtemp(prefix="store-read-"), text)
+
+
+def _indented(doc):
+    return json.dumps(doc, indent=2, ensure_ascii=False)
+
+
+def _full_parse(d):
+    with open(os.path.join(d, ".claude.json"), encoding="utf-8") as f:
+        o = (json.load(f) or {}).get("oauthAccount") or {}
+    return o.get("accountUuid"), o.get("emailAddress"), o.get("organizationUuid")
+
+
+DECOY = {"/p/evil": {"oauthAccount": {"accountUuid": "decoy", "emailAddress": "decoy@x"},
+                     "text": '\n  "oauthAccount": {"accountUuid": "decoy"}'}}
+for label, text, want in [
+    ("indented, key near the end", _indented({"projects": ROWS, "oauthAccount": OA, "z": 1}), OA_T),
+    ("indented, key last", _indented({"projects": ROWS, "oauthAccount": OA}), OA_T),
+    ("indented, key first", _indented({"oauthAccount": OA, "projects": ROWS}), OA_T),
+    ("compact", json.dumps({"projects": ROWS, "oauthAccount": OA, "z": 1}), OA_T),
+    ("indented, one-line account", '{\n  "a": 1,\n  "oauthAccount": ' + json.dumps(OA) + ',\n  "z": 1\n}', OA_T),
+    ("no oauthAccount", _indented({"projects": ROWS}), NONE_T),
+    ("oauthAccount: null", _indented({"a": 1, "oauthAccount": None, "z": 1}), NONE_T),
+    ("oauthAccount: {}", _indented({"a": 1, "oauthAccount": {}, "z": 1}), NONE_T),
+    ("empty file object", "{}", NONE_T),
+    ("decoys in a projects row before the real one", _indented({"projects": DECOY, "oauthAccount": OA}), OA_T),
+    ("decoys only", _indented({"projects": DECOY}), NONE_T),
+]:
+    d = _fresh(text)
+    got = acc.account_of(d)
+    check(label, got == want == _full_parse(d), got)
+    check(f"{label}: the cached answer is the same", acc.account_of(d) == want)
+
+KEY_LINE = b'\n  "oauthAccount": '
+_real_chunk, bad = acc._READ_CHUNK, []
+straddle = _indented({"pad": "é" * 400, "oauthAccount": OA, "z": 1})
+key_at = straddle.encode().index(KEY_LINE)
+straddle_dir = _fresh(straddle)
+try:
+    for cut in range(len(KEY_LINE) + 1):
+        acc._READ_CHUNK = key_at + cut
+        acc._ACCOUNT_CACHE.clear()
+        with open(os.path.join(straddle_dir, ".claude.json"), "rb") as f:
+            if acc._scan_account(f) != OA_T or acc.account_of(straddle_dir) != OA_T:
+                bad.append(cut)
+finally:
+    acc._READ_CHUNK = _real_chunk
+check("key split across two chunks at every byte, found without the full parse", bad == [], bad)
+text = _indented({"pad": "", "oauthAccount": OA})
+pad = acc._READ_CHUNK - text.encode().index(KEY_LINE) - 7
+d = _fresh(_indented({"pad": "x" * pad, "oauthAccount": OA}))
+check("key straddling the real chunk boundary", acc.account_of(d) == OA_T == _full_parse(d))
+
+print("\n[account_of: the cache follows the file]")
+d = _fresh(_indented({"oauthAccount": OA}))
+path = os.path.join(d, ".claude.json")
+acc.account_of(d)
+before = os.stat(path)
+with open(path + ".tmp", "w", encoding="utf-8") as f:
+    f.write(_indented({"oauthAccount": {**OA, "accountUuid": "acct-s"}}))
+os.utime(path + ".tmp", ns=(before.st_atime_ns, before.st_mtime_ns))
+os.rename(path + ".tmp", path)
+check("re-login by temp file + rename, same size and mtime",
+      os.stat(path).st_size == before.st_size and acc.account_of(d)[0] == "acct-s", acc.account_of(d))
+_write(d, _indented({"oauthAccount": {**OA, "accountUuid": "acct-longer"}}))
+check("re-login by rewrite in place", acc.account_of(d)[0] == "acct-longer")
+_write(d, _indented({"z": 1}))
+check("logout seen", acc.account_of(d) == NONE_T)
+_write(d, _indented({"oauthAccount": OA}))
+check("login after a cached 'no account' seen", acc.account_of(d) == OA_T)
+os.remove(path)
+check("removed file → no account", acc.account_of(d) == NONE_T)
+
+good = _indented({"oauthAccount": OA})
+d = _fresh(good.replace(": {", ": [", 1))
+path = os.path.join(d, ".claude.json")
+broken = os.stat(path)
+check("malformed → no account", acc.account_of(d) == NONE_T, acc.account_of(d))
+_write(d, good)
+os.utime(path, ns=(broken.st_atime_ns, broken.st_mtime_ns))
+check("malformed, then repaired (same size, inode and mtime: nothing was cached)", acc.account_of(d) == OA_T)
+
+opened, counting = [], [False]
+sys.addaudithook(lambda ev, a: opened.append(str(a[0])) if counting[0] and ev == "open" else None)
+_real_default = acc._DEFAULT_DIR
+acc._reset_for_tests()
+try:
+    acc._DEFAULT_DIR = _fresh(_indented({"projects": ROWS, "oauthAccount": OA}))
+    S2 = _fresh(json.dumps({"oauthAccount": {**OA, "accountUuid": "acct-2"}}))
+    S3 = _fresh(_indented({"projects": ROWS}))
+    acc._REGISTRY.update({S2: {"added_at": 1}, S3: {"added_at": 2}})
+    counting[0] = True
+    first = acc.stores()
+    n_first = len(opened)
+    again = [acc.stores() for _ in range(5)]
+    counting[0] = False
+finally:
+    counting[0] = False
+    acc._DEFAULT_DIR = _real_default
+    acc._reset_for_tests()
+check("first stores() opens each file once", n_first == 3, opened)
+check("repeated stores() on unchanged files opens nothing", len(opened) == n_first, opened[n_first:])
+check("...with the same readout", all(s == first for s in again)
+      and [s["account_uuid"] for s in first] == ["acct-r", "acct-2", None], first)
+
+big = tempfile.mkdtemp(prefix="store-big-")
+path = os.path.join(big, ".claude.json")
+with open(path, "w", encoding="utf-8") as f:
+    f.write('{\n  "note": "東京",\n  "projects": {\n')
+    f.write(",\n".join(f'    "/private/tmp/suite/{i:07d}": {{\n      "hasTrustDialogAccepted": true\n    }}'
+                       for i in range(300_000)))
+    f.write('\n  },\n  "oauthAccount": ' + _indented(OA).replace("\n", "\n  ") + '\n}\n')
+size = os.path.getsize(path)
+tracemalloc.start()
+got = acc.account_of(big)
+peak = tracemalloc.get_traced_memory()[1]
+tracemalloc.stop()
+acc._ACCOUNT_CACHE.clear()
+t0 = time.perf_counter()
+acc.account_of(big)
+t1 = time.perf_counter()
+acc.account_of(big)
+t2 = time.perf_counter()
+print(f"      {size / 1e6:.1f} MB file: peak {peak / 1e6:.2f} MB, "
+      f"first call {(t1 - t0) * 1e3:.2f} ms, second {(t2 - t1) * 1e3:.4f} ms")
+check("generated file is at least 20 MB", size >= 20 * 1024 * 1024, size)
+check("first read of it peaks under 8 MB", got == OA_T and peak < 8 * 1024 * 1024, (got, peak))
+shutil.rmtree(big)
 
 print("\n[read_expiry: plaintext file, seconds out, token never returned]")
 C = _mk_store("c", "acct-c", "c@example.com")
